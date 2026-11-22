@@ -1,0 +1,13 @@
+# <type>(<scope>): <subject>
+#
+# 示例:
+#   feat(derivations): add interactive softmax gradient simulator
+#   fix(studio): escape <BOS> token in decoder banner
+#   docs(repo): update README quick-start section
+#
+# <type> 可选: feat | fix | docs | style | refactor | perf | test | chore
+# <scope> 可选: studio | principles | derivations | 3d | video | history | ui | docs
+#
+# [可选 Body：说明改动原因与前后对比]
+#
+# [可选 Footer：Closes #<issue号>]
