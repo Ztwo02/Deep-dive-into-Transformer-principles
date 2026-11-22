@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Transformer 白盒全景演进工作台 · 中译英全流程透视</title>
+
+  <!-- KaTeX for Mathematical Formula Rendering (with automatic local fallback in JS) -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+
+  <!-- Studio Core Stylesheet -->
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+
+  <!-- ========================================================================
+       1. COMPACT SINGLE-ROW TOP NAVIGATION HEADER (48px)
+       ======================================================================== -->
+  <header class="app-header">
+    <div class="brand-group">
+      <div class="brand-logo-badge">Tf</div>
+      <div class="brand-titles">
+        <h1>
+          Transformer 白盒演进台
+          <span class="phase-pill">中译英全流程透视</span>
+        </h1>
+      </div>
+    </div>
+
+    <!-- Main View Switcher -->
+    <nav class="nav-tabs-group" aria-label="主视图切换">
+      <button class="nav-tab-btn active" data-view="studio">
+        🔬 单步推演
+      </button>
+      <button class="nav-tab-btn" data-view="principles">
+        🧠 原理解析
+      </button>
+      <button class="nav-tab-btn" data-view="derivations">
+        📐 公式推导
+      </button>
+      <button class="nav-tab-btn" data-view="history">
+        🏛️ 演进史
+      </button>
+      <button class="nav-tab-btn" data-view="codex">
+        📊 维度沙盘
+      </button>
+    </nav>
+
+    <!-- Global Mode & Theme Controls -->
+    <div class="header-actions-group">
+      <button id="btn-mode-toggle" class="chip-toggle-btn" title="切换教学微型维度 (d=4) 与工业标准维度 (d=512)">
+        🎯 Toy (d=4)
+      </button>
+      <button id="btn-norm-toggle" class="chip-toggle-btn" title="切换原论文 Post-LN 与现代大模型 Pre-LN 残差结构">
+        Post-LN
+      </button>
+      <a href="transformer_video.html" target="_blank" class="chip-toggle-btn chip-link-btn" title="观看 28 秒 Transformer 数据流动演示视频">
+        🎬 流动演示视频
+      </a>
+      <a href="User.html" target="_blank" class="chip-toggle-btn chip-link-btn" title="打开新手操作与公式精解说明书">
+        📖 使用说明
+      </a>
+      <button id="btn-theme-toggle" class="chip-toggle-btn" title="切换暖白极简与深灰学术主题">
+        🌙 深灰
+      </button>
+    </div>
+  </header>
+
+  <!-- ========================================================================
+       2. VIEW 1: 3-PANE INTERACTIVE STEP-BY-STEP STUDIO (100vh IDE SHELL)
+       ======================================================================== -->
+  <main id="view-studio" class="studio-view-container">
+
+    <!-- Compact Command Bar -->
+    <section class="control-deck-bar" aria-label="输入与单步推进控制台">
+      <div class="control-row-top">
+        <!-- Left: Sentence Input & Preset Selector -->
+        <div class="sentence-input-group">
+          <label for="sentence-input" class="input-prefix-label">🇨🇳 输入</label>
+          <input
+            id="sentence-input"
+            type="text"
+            class="sentence-text-input"
+            value="我 喜欢 猫"
+            placeholder="输入中文（如：我 喜欢 猫）"
+          />
+          <button id="btn-run-sentence" class="btn-secondary-action btn-sm">推演</button>
+
+          <select id="preset-select" class="preset-dropdown" aria-label="选择预设算例">
+            <option value="我 喜欢 猫|1" selected>📘 算例1: 我 喜欢 猫 → I like cats</option>
+            <option value="我 爱 深度 学习|1">📗 算例2: 我 爱 深度 学习 → I love Deep Learning</option>
+            <option value="机器 翻译 模型|1">📙 算例3: 机器 翻译 模型 → Machine Translation Model</option>
+            <option value="AI|2">📕 算例4: AI (词嵌入×√d缩放演练)</option>
+            <option value="我 喜欢 猫|5">🔍 直达 Step 5: QK^T/√d_k 点积缩放</option>
+            <option value="我 喜欢 猫|11">🛡️ 直达 Step 11: 解码器 -∞ 因果掩码</option>
+          </select>
+        </div>
+
+        <!-- Center: Compact Live Bilingual Pipeline Bar -->
+        <div id="translation-pipeline-banner" class="translation-pipeline-bar"></div>
+
+        <!-- Right: Fixed-Width Ergonomic Step Controls -->
+        <div class="step-buttons-group">
+          <button id="btn-toggle-topology" class="btn-ghost-action btn-sm" title="收起/展开左侧拓扑图以获得更大矩阵空间">
+            ◧ 拓扑
+          </button>
+          <button id="btn-reset-step" class="btn-ghost-action btn-sm" title="重置到第 1 步">⏮</button>
+          <button id="btn-prev-step" class="btn-secondary-action btn-sm" title="快捷键: 左方向键 ←">◀ 上一步</button>
+          <span id="step-counter-badge" class="step-counter-pill">01 / 14</span>
+          <button id="btn-next-step" class="btn-primary-glow btn-sm" title="快捷键: 右方向键 →">下一步 ▶</button>
+          <button id="btn-auto-play" class="btn-secondary-action btn-sm" title="自动连续演进 (快捷键: 空格键)">⏯ 自动</button>
+        </div>
+      </div>
+
+      <!-- Compact 14-Step Horizontal Scrubber Bar -->
+      <div id="step-scrubber-bar" class="scrubber-bar-row"></div>
+    </section>
+
+    <!-- Golden-Ratio Three-Pane IDE Workbench -->
+    <div id="workbench-grid" class="workbench-three-pane">
+
+      <!-- LEFT PANE: Compact Dual-Tower SVG Topology Map -->
+      <aside id="left-topology-pane" class="pane-card left-topology-pane">
+        <div class="pane-header">
+          <h3>🧭 双塔架构拓扑</h3>
+          <a href="transformer_3d.html" target="_blank" class="chip-toggle-btn chip-link-btn" style="padding: 2px 8px; font-size: 11px;" title="进入独立 3D 空间透视 Transformer 双塔架构（Attention Is All You Need）">🧊 3D 空间</a>
+        </div>
+        <div id="topology-svg-host" class="topology-svg-container"></div>
+      </aside>
+
+      <!-- CENTER PANE: Live Tensor Matrix Evolution & Heatmap Stage -->
+      <section class="pane-card center-stage-pane">
+        <div class="step-banner-card">
+          <div class="step-banner-top">
+            <div class="step-badges-left">
+              <span id="center-phase-badge" class="phase-pill">输入表示层</span>
+              <h2 id="center-step-title" class="center-step-heading">
+                Step 1 · 源语言（中文）分词与词表索引映射
+              </h2>
+            </div>
+            <span id="center-step-shape" class="shape-flow-badge">String → Tokens (L=3)</span>
+          </div>
+          <p id="center-step-summary" class="center-step-desc"></p>
+        </div>
+
+        <!-- Independently Scrollable Matrix & Tensor Canvas -->
+        <div id="center-matrix-stage" class="center-matrix-body"></div>
+
+        <!-- Sticky Bottom Quick-Step Navigation Bar -->
+        <div class="center-bottom-nav">
+          <button id="btn-prev-step-bottom" class="btn-secondary-action btn-sm">◀ 上一步</button>
+          <span id="bottom-next-hint" class="bottom-nav-hint">快捷键：← 上一步 · → 下一步 · 空格 自动播放</span>
+          <button id="btn-next-step-bottom" class="btn-primary-glow btn-sm">下一步 ▶</button>
+        </div>
+      </section>
+
+      <!-- RIGHT PANE: Formula & Numerical Substitution Inspector -->
+      <aside class="pane-card right-inspector-pane">
+        <div class="pane-header">
+          <h3>🔬 公式参数与数值代入</h3>
+          <span class="pane-hint-tag">对齐文档算例</span>
+        </div>
+        <div id="right-formula-inspector" class="right-inspector-scroll"></div>
+      </aside>
+
+    </div>
+  </main>
+
+  <!-- ========================================================================
+       2B. VIEW 1B: ARCHITECTURAL PRINCIPLES LAB (🧠 原理解析)
+       ======================================================================== -->
+  <main id="view-principles" style="display: none;"></main>
+
+  <!-- ========================================================================
+       2C. VIEW 1C: MATHEMATICAL DERIVATIONS LAB (📐 公式推导)
+       ======================================================================== -->
+  <main id="view-derivations" style="display: none;"></main>
+
+  <!-- ========================================================================
+       3. VIEW 2: HISTORY & PARADIGM SHIFT ARENA (RNN / CNN vs TRANSFORMER)
+       ======================================================================== -->
+  <main id="view-history" style="display: none;"></main>
+
+  <!-- ========================================================================
+       4. VIEW 3: FULL-PIPELINE TENSOR SHAPE CODEX
+       ======================================================================== -->
+  <main id="view-codex" style="display: none;"></main>
+
+  <!-- Core Application Scripts -->
+  <script src="js/math-engine.js"></script>
+  <script src="js/topology-renderer.js"></script>
+  <script src="js/history-arena.js"></script>
+  <script src="js/principles-lab.js"></script>
+  <script src="js/derivations-lab.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
