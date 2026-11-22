@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Transformer 白盒可视化系统 · 新手操作与公式精解说明书 (User Manual)</title>
+  <style>
+    :root {
+      --bg: #faf8f5;
+      --card-bg: #ffffff;
+      --card-border: #e6e0d6;
+      --text: #18181b;
+      --text-muted: #78716c;
+      --accent: #1e40af;
+      --accent-green: #15803d;
+      --accent-amber: #b45309;
+      --code-bg: #f3efe8;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.7;
+      background: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 40px 20px;
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    h1, h2, h3, h4 {
+      color: var(--text);
+      margin-top: 1.5em;
+      margin-bottom: 0.5em;
+    }
+    h1 {
+      font-size: 2.1rem;
+      border-bottom: 2px solid var(--card-border);
+      padding-bottom: 12px;
+      color: var(--text);
+    }
+    h2 {
+      font-size: 1.45rem;
+      border-left: 4px solid var(--accent);
+      padding-left: 12px;
+      margin-top: 2em;
+    }
+    h3 {
+      font-size: 1.2rem;
+      color: var(--accent-green);
+    }
+    p, li {
+      color: #44403c;
+      font-size: 15px;
+    }
+    .note-box {
+      background: #eff6ff;
+      border: 1px solid rgba(30, 64, 175, 0.25);
+      border-radius: 8px;
+      padding: 16px 20px;
+      margin: 20px 0;
+    }
+    .step-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 10px;
+      padding: 18px 22px;
+      margin: 18px 0;
+      box-shadow: 0 2px 8px rgba(24, 24, 27, 0.04);
+    }
+    .step-title {
+      font-weight: bold;
+      color: var(--accent);
+      font-size: 1.15rem;
+      margin-bottom: 10px;
+    }
+    .math-formula {
+      background: var(--code-bg);
+      border-left: 3px solid var(--accent-amber);
+      padding: 12px 16px;
+      font-family: Consolas, Monaco, "Courier New", monospace;
+      border-radius: 4px;
+      margin: 10px 0;
+      color: #92400e;
+      font-size: 14.5px;
+    }
+    .calc-box {
+      background: #f0fdf4;
+      border: 1px solid rgba(21, 128, 61, 0.25);
+      border-radius: 6px;
+      padding: 12px 16px;
+      margin-top: 10px;
+    }
+    .calc-title {
+      color: var(--accent-green);
+      font-weight: bold;
+      margin-bottom: 6px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 20px 0;
+      background: var(--card-bg);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    th, td {
+      border: 1px solid var(--card-border);
+      padding: 12px 14px;
+      text-align: left;
+    }
+    th {
+      background: var(--code-bg);
+      color: var(--text);
+    }
+    code {
+      background: var(--code-bg);
+      color: var(--accent);
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-family: Consolas, Monaco, monospace;
+      font-size: 0.9em;
+    }
+    .btn-link {
+      display: inline-block;
+      background: #18181b;
+      color: #ffffff;
+      font-weight: bold;
+      padding: 8px 16px;
+      border-radius: 6px;
+      text-decoration: none;
+      margin-top: 10px;
+    }
+    .btn-link:hover {
+      background: #27272a;
+    }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <h1>Transformer 白盒可视化系统 · 实操与公式精解说明书</h1>
+
+  <div class="note-box">
+    <strong>💡 为什么之前看到像“乱码”？</strong><br>
+    如果在 Windows 记事本中打开 Markdown 原文，学术专用的 LaTeX 代码（如 <code>\text{...}</code>、<code>\frac{...}</code>、<code>\begin{cases}</code>）未被渲染时会呈现为大段机器符号，令人误以为是乱码。本说明书采用<strong>通俗大白话</strong>与<strong>简明初中算术式</strong>，并制作了此网页版，方便随时双击浏览！
+  </div>
+
+  <h2>1. 三分钟快速上手指南</h2>
+  <div class="step-card">
+    <div class="step-title">1.1 怎么打开程序？</div>
+    <p>这是一个纯前端静态应用，<strong>无需安装 Node、Python，无需配置网络服务器</strong>：</p>
+    <ul>
+      <li>进入项目目录 <code>d:\AgentWorkSpace\Antigravity-project</code>；</li>
+      <li>直接双击 <strong><code>index.html</code></strong>，浏览器即可毫秒级启动运行！</li>
+    </ul>
+    <a href="index.html" class="btn-link" target="_blank">👉 立即打开网页系统 (index.html)</a>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">1.2 页面三大功能区介绍</div>
+    <ul>
+      <li><strong>【左侧 · 架构拓扑图】</strong>：展示 Transformer 双塔结构。运行到哪一步，哪个节点就会发光呼吸，点击小方块可直接跳转。</li>
+      <li><strong>【中间 · 张量演练场】</strong>：展示当前文本向量、注意力热力图。鼠标悬停在任意数字格子上，可查看具体的乘加算式。</li>
+      <li><strong>【右侧 · 公式与逐步推导】</strong>：列出标准数学公式、符号物理意义和手把手代入演算过程。</li>
+    </ul>
+  </div>
+
+  <h2>2. 中译英 14 步全流程图解与手算演算（"我喜欢猫" → "I like cats"）</h2>
+
+  <h3>第一阶段：输入表示层 (第1 ~ 3步)</h3>
+
+  <div class="step-card">
+    <div class="step-title">【Step 1】中文分词与词表编号 (Tokenization & ID Lookup)</div>
+    <p>计算机无法直接理解汉字字符，因此第一步是将句子拆分为词元并查表编号：</p>
+    <ul>
+      <li>“我” → 词表 ID: 101（目标翻译为 "I"）</li>
+      <li>“喜欢” → 词表 ID: 102（目标翻译为 "like"）</li>
+      <li>“猫” → 词表 ID: 103（目标翻译为 "cats"）</li>
+    </ul>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 2】词嵌入与开根号缩放 (Embedding × √d)</div>
+    <p>把每个词映射为一串向量。<strong>为什么要乘以 √d？</strong>因为初始词向量数值极小，必须放大 2 倍（√4 = 2.0），否则后面加上位置编码后词义特征就会被冲淡！</p>
+    <div class="math-formula">公式：最终词向量 = 查表词向量 × √d_model</div>
+    <div class="calc-box">
+      <div class="calc-title">手算演示（以词语“喜欢”为例）：</div>
+      查表原始数值为 <code>[0.10, 0.25, -0.05, 0.40]</code><br>
+      每个数字乘以 2.0 得到：<code>[0.20, 0.50, -0.10, 0.80]</code>
+    </div>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 3】注入正余弦绝对位置编码 (Positional Encoding)</div>
+    <p>自注意力本身打乱词序也能算。为了区分“我喜欢猫”和“猫喜欢我”，必须给每个位置注入不同频率的 sin 和 cos 波作为时钟刻度。</p>
+    <div class="math-formula">公式：偶数维 = sin(位置 / 分母), 奇数维 = cos(位置 / 分母)；最终输入 = 词向量 + 位置编码</div>
+    <div class="calc-box">
+      <div class="calc-title">手算演示（以第 2 个词“喜欢”，位置 pos = 1 为例）：</div>
+      • 第 0 维（偶）：sin(1/1 rad) ≈ 0.84<br>
+      • 第 1 维（奇）：cos(1/1 rad) ≈ 0.54<br>
+      • 第 2 维（偶）：sin(1/100 rad) ≈ 0.01<br>
+      • 第 3 维（奇）：cos(1/100 rad) ≈ 1.00<br>
+      叠加相加：<code>[0.20, 0.50, -0.10, 0.80] + [0.84, 0.54, 0.01, 1.00] = [1.04, 1.04, -0.09, 1.80]</code>
+    </div>
+  </div>
+
+  <h3>第二阶段：编码器全局理解 (第4 ~ 10步)</h3>
+
+  <div class="step-card">
+    <div class="step-title">【Step 4】Q / K / V 线性投影与多头划分</div>
+    <p><strong>Q (Query)</strong> 寻找线索，<strong>K (Key)</strong> 供人匹配，<strong>V (Value)</strong> 真实内容。将特征拆分为 2 个头，分别捕捉主谓关系和动宾搭配。</p>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 5】缩放点积打分 (QK^T / √d_k)</div>
+    <p>两向量内积越大，说明相关性越强。<strong>为什么必须除以 √d_k？</strong>除以 1.414 把方差重新拉回 1，防止数值过大导致 Softmax 梯度饱和为 0！</p>
+    <div class="calc-box">
+      <div class="calc-title">手算演示：</div>
+      原始点积 1.0 除以 1.414 ≈ <strong>0.707</strong>；原始点积 2.0 除以 1.414 ≈ <strong>1.414</strong>。
+    </div>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 6】Softmax 计算注意力权重百分比</div>
+    <div class="math-formula">公式：某项概率 = e^(该项得分) ÷ 全行 e^得分总和</div>
+    <div class="calc-box">
+      <div class="calc-title">手算演示（以“我”分配给“我”和“喜欢”为例）：</div>
+      e^0.707 ≈ 2.028, e^0.0 = 1.0；总和 = 3.028<br>
+      • “我”对“我”分配：2.028 ÷ 3.028 ≈ <strong>67%</strong><br>
+      • “我”对“喜欢”分配：1.000 ÷ 3.028 ≈ <strong>33%</strong>
+    </div>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 7】加权吸收内容与多头拼接 (A × V)</div>
+    <p>“我”吸收了 33% 动词“喜欢”的上下文；“喜欢”也吸收了 20% 主语“我”的特征，为后续英文选择动词原形 like 奠定基础。</p>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 8】残差相加与层归一化 (Add & LayerNorm)</div>
+    <p>算出一行数字的均值与方差，把剧烈波动的数值约束在“均值0、方差1”的平稳状态，杜绝深层网络梯度爆炸。</p>
+    <div class="calc-box">
+      <div class="calc-title">手算四步演示（输入 [2, 6, 4, 12]）：</div>
+      1. 均值 μ = (2+6+4+12)/4 = 6.0<br>
+      2. 方差 = 14.0，标准差 σ = √14 ≈ 3.742<br>
+      3. 标准化：(x - 6.0) / 3.742 得到 <code>[-1.069, 0, -0.535, 1.604]</code><br>
+      4. 仿射放大：得到稳定的 <code>[-1.138, 1.000, -0.070, 4.208]</code>
+    </div>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 9】逐位置前馈网络 (FFN)</div>
+    <p>放大 4 倍宽度充分展开思考，用 ReLU 把负数一律抹成 0 过滤噪声，再压回原尺寸。</p>
+    <div class="calc-box">
+      升维出现负数 <code>[0.0, -4.0, 0.5, 3.0]</code> ──► ReLU 截断强制归零 ──► <code>[0.0, 0.0, 0.5, 3.0]</code>！
+    </div>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 10】编码器输出中文总记忆库 (H_enc)</div>
+    <p>中文源句“我喜欢猫”编码完成，生成高质量全局记忆矩阵，准备输送给右侧解码器供翻译查阅。</p>
+  </div>
+
+  <h3>第三阶段：解码器自回归生成英文 (第11 ~ 14步)</h3>
+
+  <div class="step-card">
+    <div class="step-title">【Step 11】解码器英文前缀因果掩码 (-∞ Mask)</div>
+    <p>预测当前词绝不能偷看未来的英文词！在右上角填入负无穷大 -∞，经过 Softmax 之后 e^(-∞) = 0，未来词的权重被物理截断为严格的 <strong>0.00%</strong>。</p>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 12】中英跨塔交叉注意力 (Cross-Attention · 机器翻译核心)</div>
+    <p>解码器拿着已翻译的英文 Query（如 <code>I like</code>），去中文记忆库中检索。热力图显示，解码器将 <strong>80% 以上注意力</strong> 精准聚焦在中文词 <strong>“猫”</strong> 上！</p>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 13】线性投影至英文词表得分 (Logits)</div>
+    <p>将抽取出的“猫”特征映射到英文词表：</p>
+    <ul>
+      <li>候选词 1【<code>cats (对应中文“猫”)</code>】：打出最高分 <strong>z = 2.0</strong>！</li>
+      <li>候选词 2【<code>dogs (狗 - 干扰项)</code>】：得分 z = 1.0</li>
+      <li>候选词 3【<code>birds (鸟 - 干扰项)</code>】：得分 z = 0.1</li>
+    </ul>
+  </div>
+
+  <div class="step-card">
+    <div class="step-title">【Step 14】Softmax 选出英文译词并自回归输出</div>
+    <div class="calc-box">
+      <div class="calc-title">概率归一化计算：</div>
+      e^2.0 ≈ 7.39, e^1.0 ≈ 2.72, e^0.1 ≈ 1.11；总和 = 11.22<br>
+      • <strong>cats 概率 = 7.39 ÷ 11.22 ≈ 65.8% 🏆（压倒性胜出！）</strong><br>
+      • dogs 概率 = 2.72 ÷ 11.22 ≈ 24.2%<br>
+      • birds 概率 = 1.11 ÷ 11.22 ≈ 10.0%<br>
+      贪婪搜索输出 <strong>"cats"</strong>！点击“自回归下一步”，即可将 cats 送回解码器继续翻译出完整句子 <strong>"I like cats"</strong>！
+    </div>
+  </div>
+
+  <h2>3. 核心公式大白话速查表</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>公式名称</th>
+        <th>算术式表达</th>
+        <th>通俗大白话解释</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>位置编码 PE</strong></td>
+        <td><code>sin(pos / 分母)</code> 与 <code>cos(pos / 分母)</code></td>
+        <td>像秒针和分针，用高低频波浪线给每个词标上排第几。</td>
+      </tr>
+      <tr>
+        <td><strong>缩放点积注意力</strong></td>
+        <td><code>Softmax( (Q × K^T) / √d_k + 掩码 ) × V</code></td>
+        <td>拿 Q 和 K 算契合度，除以根号防数字太大失效，按契合度百分比吸收干货 V。</td>
+      </tr>
+      <tr>
+        <td><strong>层归一化 LayerNorm</strong></td>
+        <td><code>缩放 × (输入 - 均值) ÷ 标准差 + 偏置</code></td>
+        <td>算出均值和方差，把过大或过小的离群数字拉回平稳范围。</td>
+      </tr>
+      <tr>
+        <td><strong>前馈网络 FFN</strong></td>
+        <td><code>ReLU(输入 × W1 + b1) × W2 + b2</code></td>
+        <td>放大 4 倍展开思考，把负数一律抹成 0 过滤杂质，再压缩回原大小。</td>
+      </tr>
+      <tr>
+        <td><strong>自回归预测决策</strong></td>
+        <td><code>Softmax(词表得分) ──► 选最大概率词</code></td>
+        <td>看谁的分数最高，选出概率最大的词作为当前翻译结果。</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>4. 实用技巧</h2>
+  <ul>
+    <li><strong>透视镜功能</strong>：把鼠标放在中间画布的任意数字格子上，顶部栏立刻告诉你这是哪一行乘哪一列算出来的。</li>
+    <li><strong>时间步切换</strong>：在第 11 到 14 步中，点击顶部的 <code>t=1</code>（预测 "I"）、<code>t=2</code>（预测 "like"）、<code>t=3</code>（预测 "cats"），自由穿梭自回归时间线！</li>
+    <li><strong>历史对比实验室</strong>：点击顶部 <code>🏛️ 序列模型演进史</code>，看 RNN 是怎么一步步排队且逐渐忘光的，对比 Transformer 的 O(1) 瞬时直连。</li>
+  </ul>
+</div>
+
+</body>
+</html>
