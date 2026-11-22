@@ -1,0 +1,2998 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Transformer 双塔架构 3D 空间透视 · Attention Is All You Need</title>
+  <style>
+    :root {
+      --bg-top: #faf8f5;
+      --bg-bottom: #efe9de;
+      --surface: rgba(255, 255, 255, 0.88);
+      --surface-solid: #ffffff;
+      --elevated: #f3efe8;
+      --border: rgba(212, 203, 190, 0.85);
+      --border-strong: #c8bfb0;
+      --text: #18181b;
+      --text-sub: #52525b;
+      --muted: #71717a;
+      --cobalt: #1e40af;
+      --cobalt-soft: #eff6ff;
+      --teal: #0f766e;
+      --teal-soft: #f0fdfa;
+      --ochre: #b45309;
+      --ochre-soft: #fffbeb;
+      --terra: #c2410c;
+      --terra-soft: #fff7ed;
+      --plum: #5b4b8a;
+      --plum-soft: #f5f3ff;
+      --sage: #15803d;
+      --sage-soft: #f0fdf4;
+      --crimson: #b91c1c;
+      --crimson-soft: #fef2f2;
+      --shadow-float: 0 12px 32px -10px rgba(24, 24, 27, 0.12), 0 2px 6px rgba(24, 24, 27, 0.05);
+      --font-sans: 'Microsoft YaHei', 'PingFang SC', 'Inter', system-ui, -apple-system, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 35%, var(--bg-top) 0%, var(--bg-bottom) 100%);
+      color: var(--text);
+      font-family: var(--font-sans);
+      user-select: none;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Full-Viewport 3D Canvas Space */
+    #canvas-3d {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      cursor: grab;
+      touch-action: none;
+    }
+    #canvas-3d.grabbing { cursor: grabbing; }
+    #canvas-3d.hovering-node { cursor: pointer; }
+
+    /* Floating Glass Top Navigation Bar */
+    .hud-topbar {
+      position: fixed;
+      top: 12px;
+      left: 14px;
+      right: 14px;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 14px;
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      box-shadow: var(--shadow-float);
+    }
+
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      background: var(--text);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      letter-spacing: -0.04em;
+    }
+    .brand-text h1 {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+    }
+    .paper-badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      background: var(--cobalt-soft);
+      color: var(--cobalt);
+      border: 1px solid rgba(30, 64, 175, 0.22);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 340px;
+    }
+
+    /* Camera Preset Strip */
+    .cam-presets {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--elevated);
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+    }
+    .cam-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-sub);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 5px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .cam-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.7); }
+    .cam-btn.active {
+      background: var(--surface-solid);
+      color: var(--cobalt);
+      box-shadow: 0 1px 4px rgba(24, 24, 27, 0.08);
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .hud-link-btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-solid);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      text-decoration: none;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .hud-link-btn:hover {
+      border-color: var(--cobalt);
+      color: var(--cobalt);
+      background: var(--cobalt-soft);
+    }
+
+    /* Left Floating Architectural Control Panel */
+    .hud-left-panel {
+      position: fixed;
+      top: 72px;
+      left: 14px;
+      z-index: 25;
+      width: 236px;
+      max-height: calc(100vh - 154px);
+      overflow-y: auto;
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      box-shadow: var(--shadow-float);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      transition: transform 0.22s ease, opacity 0.22s ease;
+    }
+    .hud-left-panel.collapsed {
+      transform: translateX(-260px);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .panel-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(212, 203, 190, 0.55);
+    }
+    .panel-section:last-child { border-bottom: none; padding-bottom: 0; }
+
+    .section-title {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .section-val {
+      font-family: var(--font-mono);
+      color: var(--cobalt);
+      font-weight: 800;
+    }
+
+    .seg-group {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+      background: var(--elevated);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .seg-group.cols-4 { grid-template-columns: repeat(4, 1fr); }
+    .seg-group.cols-2 { grid-template-columns: repeat(2, 1fr); }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-sub);
+      font-family: var(--font-sans);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 5px 4px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .seg-btn:hover { background: rgba(255,255,255,0.65); color: var(--text); }
+    .seg-btn.active {
+      background: var(--text);
+      color: #ffffff;
+    }
+    .seg-btn.active-sage {
+      background: var(--sage);
+      color: #ffffff;
+    }
+
+    .slider-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    input[type="range"].studio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: #dfd8cc;
+      outline: none;
+      cursor: pointer;
+    }
+    input[type="range"].studio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--cobalt);
+      border: 2px solid #ffffff;
+      box-shadow: 0 1px 4px rgba(30, 64, 175, 0.4);
+      cursor: pointer;
+    }
+
+    .toggle-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .toggle-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-sub);
+      cursor: pointer;
+      padding: 3px 4px;
+      border-radius: 6px;
+    }
+    .toggle-item:hover { background: rgba(243, 239, 232, 0.7); color: var(--text); }
+    .toggle-item input {
+      accent-color: var(--cobalt);
+      width: 14px;
+      height: 14px;
+      cursor: pointer;
+    }
+
+    /* Autoregressive Decoding Live Mini Box */
+    .ar-preview-box {
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 8px;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+    .ar-row {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .tok-chip {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: #ffffff;
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+    }
+    .tok-chip.pred {
+      background: var(--sage-soft);
+      border-color: rgba(21, 128, 61, 0.45);
+      color: var(--sage);
+    }
+
+    /* Legend Dots */
+    .legend-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 6px;
+      font-size: 10.5px;
+      color: var(--text-sub);
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .legend-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+
+    /* Right Floating Module Inspector Drawer */
+    .hud-right-panel {
+      position: fixed;
+      top: 72px;
+      right: 14px;
+      z-index: 25;
+      width: 318px;
+      max-height: calc(100vh - 154px);
+      overflow-y: auto;
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      box-shadow: var(--shadow-float);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: transform 0.22s ease, opacity 0.22s ease;
+    }
+    .hud-right-panel.collapsed {
+      transform: translateX(340px);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .insp-header {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      padding-bottom: 9px;
+      border-bottom: 1px solid rgba(212, 203, 190, 0.6);
+    }
+    .insp-badges {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .insp-tower-tag {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .insp-sec-tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .insp-title {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--text);
+      line-height: 1.3;
+    }
+    .insp-sub {
+      font-size: 11.5px;
+      color: var(--text-sub);
+      line-height: 1.45;
+    }
+
+    .insp-formula-box {
+      background: #faf8f5;
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--cobalt);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.55;
+      word-break: break-word;
+    }
+
+    .insp-spec-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .spec-card {
+      background: var(--elevated);
+      border: 1px solid rgba(212, 203, 190, 0.7);
+      border-radius: 8px;
+      padding: 6px 8px;
+    }
+    .spec-k {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+    .spec-v {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--text);
+      margin-top: 2px;
+    }
+
+    .insp-detail-block {
+      background: #ffffff;
+      border: 1px solid rgba(212, 203, 190, 0.7);
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: var(--text-sub);
+    }
+    .insp-detail-block strong { color: var(--text); }
+
+    .insp-live-calc {
+      background: #18181b;
+      color: #f4f4f5;
+      border-radius: 9px;
+      padding: 9px 10px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.55;
+    }
+    .insp-live-calc .calc-label {
+      color: #93c5fd;
+      font-family: var(--font-sans);
+      font-size: 10.5px;
+      font-weight: 700;
+      margin-bottom: 3px;
+    }
+    .insp-live-calc .calc-out {
+      color: #86efac;
+      margin-top: 3px;
+    }
+
+    /* Collapse Toggle Tabs for Left & Right Drawers */
+    .drawer-toggle-btn {
+      position: fixed;
+      top: 78px;
+      z-index: 26;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      backdrop-filter: blur(10px);
+      color: var(--text-sub);
+      font-size: 11px;
+      font-weight: 800;
+      padding: 6px 8px;
+      border-radius: 8px;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(24,24,27,0.08);
+      display: none;
+    }
+    .drawer-toggle-btn.visible { display: inline-flex; align-items: center; gap: 4px; }
+    #btn-open-left { left: 14px; }
+    #btn-open-right { right: 14px; }
+
+    .panel-close-mini {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+    .panel-close-mini:hover { background: var(--elevated); color: var(--text); }
+
+    /* Bottom Floating Step & Flow Dock */
+    .hud-bottom-dock {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 30;
+      max-width: calc(100vw - 28px);
+      background: var(--surface);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: var(--shadow-float);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: nowrap;
+    }
+
+    .dock-btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-solid);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 700;
+      padding: 6px 11px;
+      border-radius: 8px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.14s ease;
+    }
+    .dock-btn:hover { border-color: var(--cobalt); color: var(--cobalt); background: var(--cobalt-soft); }
+    .dock-btn.primary {
+      background: var(--text);
+      border-color: var(--text);
+      color: #ffffff;
+    }
+    .dock-btn.primary:hover { background: #27272a; color: #ffffff; }
+    .dock-btn.active-blue {
+      background: var(--cobalt);
+      border-color: var(--cobalt);
+      color: #ffffff;
+    }
+
+    .stage-pill-display {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      padding: 5px 11px;
+      border-radius: 8px;
+      min-width: 245px;
+    }
+    .stage-num {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 800;
+      color: var(--cobalt);
+      white-space: nowrap;
+    }
+    .stage-name {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .dock-divider {
+      width: 1px;
+      height: 22px;
+      background: var(--border);
+      flex-shrink: 0;
+    }
+
+    .speed-mini-group {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      background: var(--elevated);
+      padding: 2px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+    }
+    .speed-mini-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-sub);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 6px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .speed-mini-btn.active { background: var(--text); color: #ffffff; }
+
+    .orbit-hint-chip {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    /* Scrollbar polish */
+    .hud-left-panel::-webkit-scrollbar,
+    .hud-right-panel::-webkit-scrollbar { width: 5px; }
+    .hud-left-panel::-webkit-scrollbar-thumb,
+    .hud-right-panel::-webkit-scrollbar-thumb { background: rgba(161, 161, 170, 0.35); border-radius: 99px; }
+
+    @media (max-width: 1220px) {
+      .brand-sub, .orbit-hint-chip { display: none; }
+      .hud-right-panel { width: 280px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Dedicated Full-Viewport 3D Canvas -->
+  <canvas id="canvas-3d" aria-label="Transformer 双塔架构 3D 交互空间"></canvas>
+
+  <!-- Floating Top Header -->
+  <header class="hud-topbar">
+    <div class="brand-left">
+      <div class="brand-icon">3D</div>
+      <div class="brand-text">
+        <h1>
+          Transformer 双塔架构 3D 空间透视
+          <span class="paper-badge">Attention Is All You Need</span>
+        </h1>
+        <div class="brand-sub">独立 3D 架构空间 · 360° 透视 Encoder–Decoder 双塔与自回归生成</div>
+      </div>
+    </div>
+
+    <!-- 3D Camera Angle Presets -->
+    <div class="cam-presets" role="group" aria-label="3D 视角预设">
+      <button class="cam-btn active" data-cam="overview">全景双塔</button>
+      <button class="cam-btn" data-cam="encoder">Encoder 编码塔</button>
+      <button class="cam-btn" data-cam="decoder">Decoder 生成塔</button>
+      <button class="cam-btn" data-cam="mha">多头并行俯视</button>
+      <button class="cam-btn" data-cam="bridge">跨塔对齐桥</button>
+      <button class="cam-btn" data-cam="residual">残差高速侧视</button>
+    </div>
+
+    <div class="top-actions">
+      <button id="btn-toggle-panels" class="hud-link-btn" title="隐藏/显示两侧控制面板以获得 100% 纯净 3D 空间">◰ 纯净视图</button>
+      <a href="transformer_video.html" target="_blank" class="hud-link-btn" title="打开 60 秒公式演进演示播放器">🎬 演示视频</a>
+      <a href="index.html" class="hud-link-btn" title="返回原版 Transformer 白盒演进工作台">← 返回白盒演进台</a>
+    </div>
+  </header>
+
+  <!-- Re-open Collapsed Drawer Buttons -->
+  <button id="btn-open-left" class="drawer-toggle-btn">☰ 架构控制</button>
+  <button id="btn-open-right" class="drawer-toggle-btn">🔬 模块精解</button>
+
+  <!-- Left Floating Control Panel -->
+  <aside class="hud-left-panel" id="left-panel">
+    <div class="panel-section">
+      <div class="section-title">
+        <span>📐 架构堆叠层数 (N×)</span>
+        <button class="panel-close-mini" id="btn-close-left" title="收起左侧控制栏">✕</button>
+      </div>
+      <div class="seg-group" id="layer-count-group">
+        <button class="seg-btn" data-layers="1">N=1 单层</button>
+        <button class="seg-btn active" data-layers="3">N=3 标准</button>
+        <button class="seg-btn" data-layers="6">N=6 论文</button>
+      </div>
+      <div class="section-title" style="margin-top:4px;">
+        <span>🔍 当前细查层 (Active Layer)</span>
+        <span class="section-val" id="val-focus-layer">Layer 2 / 3</span>
+      </div>
+      <div class="seg-group" id="focus-layer-group"></div>
+    </div>
+
+    <div class="panel-section">
+      <div class="slider-row">
+        <div class="section-title">
+          <span>🧱 层间立体爆炸展开</span>
+          <span class="section-val" id="val-explode">35%</span>
+        </div>
+        <input id="slider-explode" class="studio-slider" type="range" min="0" max="100" value="35" />
+      </div>
+      <div class="slider-row" style="margin-top:4px;">
+        <div class="section-title">
+          <span>↔ 多头 Z 轴深度张开</span>
+          <span class="section-val" id="val-head-spread">60%</span>
+        </div>
+        <input id="slider-head-spread" class="studio-slider" type="range" min="15" max="100" value="60" />
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="section-title">
+        <span>🔁 Decoder 自回归生成步</span>
+        <span class="section-val" id="val-ar-step">t=3</span>
+      </div>
+      <div class="seg-group cols-4" id="ar-step-group">
+        <button class="seg-btn" data-ar="1">t=1</button>
+        <button class="seg-btn" data-ar="2">t=2</button>
+        <button class="seg-btn active-sage" data-ar="3">t=3</button>
+        <button class="seg-btn" data-ar="4">t=4</button>
+      </div>
+      <div class="ar-preview-box" id="ar-preview-box">
+        <div style="color:var(--muted);font-weight:700;margin-bottom:3px;">中文输入：我 喜欢 猫</div>
+        <div class="ar-row" id="ar-tokens-row"></div>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="section-title"><span>👁️ 3D 透视选项</span></div>
+      <div class="toggle-list">
+        <label class="toggle-item"><span>透视玻璃层外壳 (N×)</span><input type="checkbox" id="chk-enclosure" checked /></label>
+        <label class="toggle-item"><span>高亮残差高速通道 (+x)</span><input type="checkbox" id="chk-residual" checked /></label>
+        <label class="toggle-item"><span>3D 空间结构标注</span><input type="checkbox" id="chk-labels" checked /></label>
+        <label class="toggle-item"><span>注意力 3D 关联光束</span><input type="checkbox" id="chk-beams" checked /></label>
+        <label class="toggle-item"><span>缓慢 360° 自动环绕</span><input type="checkbox" id="chk-autorotate" /></label>
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <div class="section-title"><span>🎨 模块语义色标</span></div>
+      <div class="legend-grid">
+        <div class="legend-item"><span class="legend-dot" style="background:#1e40af;"></span>词嵌入 / MHA</div>
+        <div class="legend-item"><span class="legend-dot" style="background:#0f766e;"></span>位置编码 +PE</div>
+        <div class="legend-item"><span class="legend-dot" style="background:#b45309;"></span>残差 / Add&Norm</div>
+        <div class="legend-item"><span class="legend-dot" style="background:#c2410c;"></span>FFN 4× 升维</div>
+        <div class="legend-item"><span class="legend-dot" style="background:#5b4b8a;"></span>跨塔 K,V 桥接</div>
+        <div class="legend-item"><span class="legend-dot" style="background:#b91c1c;"></span>掩码 -∞ 屏障</div>
+        <div class="legend-item"><span class="legend-dot" style="background:#15803d;"></span>Softmax 闭环</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Right Floating Module Mathematical Inspector -->
+  <aside class="hud-right-panel" id="right-panel">
+    <div class="insp-header">
+      <div class="insp-badges">
+        <span class="insp-tower-tag" id="insp-tower-tag" style="background:var(--cobalt-soft);color:var(--cobalt);">全景架构</span>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <span class="insp-sec-tag" id="insp-sec-tag">Vaswani et al. Fig. 1</span>
+          <button class="panel-close-mini" id="btn-close-right" title="收起右侧精解栏">✕</button>
+        </div>
+      </div>
+      <h2 class="insp-title" id="insp-title">Transformer 3D 双塔全景架构</h2>
+      <p class="insp-sub" id="insp-sub">左塔 Encoder 并发理解整句中文，右塔 Decoder 逐词自回归生成英文翻译。</p>
+    </div>
+
+    <div class="insp-formula-box" id="insp-formula">
+      Attention(Q, K, V) = softmax(Q · Kᵀ / √d_k) · V
+    </div>
+
+    <div class="insp-spec-grid">
+      <div class="spec-card">
+        <div class="spec-k">教学算例维度 (Toy)</div>
+        <div class="spec-v" id="insp-toy-dim">d=4 · h=2 · L=3</div>
+      </div>
+      <div class="spec-card">
+        <div class="spec-k">原论文标准 (Base)</div>
+        <div class="spec-v" id="insp-paper-dim">d=512 · h=8 · N=6</div>
+      </div>
+    </div>
+
+    <div class="insp-detail-block" id="insp-detail"></div>
+
+    <div class="insp-live-calc">
+      <div class="calc-label" id="insp-calc-label">实时中译英张量演算（我 喜欢 猫 → I like cats）</div>
+      <div id="insp-calc-step"></div>
+      <div class="calc-out" id="insp-calc-out"></div>
+    </div>
+  </aside>
+
+  <!-- Bottom Floating Guided Walkthrough & Flow Bar -->
+  <footer class="hud-bottom-dock">
+    <button id="btn-flow-play" class="dock-btn primary" title="空格键：暂停/继续 3D 数据流脉动">⏸ 流动中</button>
+    <button id="btn-stage-prev" class="dock-btn" title="上一架构阶段 (←)">◀ 上一步</button>
+
+    <div class="stage-pill-display" title="点击任意 3D 模块或使用左右键切换导览步骤">
+      <span class="stage-num" id="stage-num">00 / 13</span>
+      <span class="stage-name" id="stage-name">全景总览 · 双塔 3D 架构</span>
+    </div>
+
+    <button id="btn-stage-next" class="dock-btn" title="下一架构阶段 (→)">下一步 ▶</button>
+
+    <div class="dock-divider"></div>
+
+    <button id="btn-auto-cam" class="dock-btn active-blue" title="切换阶段时自动平滑旋转镜头对准目标 3D 模块">🎥 自动跟拍</button>
+
+    <div class="speed-mini-group" role="group" aria-label="数据流速度">
+      <button class="speed-mini-btn" data-spd="0.5">0.5x</button>
+      <button class="speed-mini-btn active" data-spd="1">1.0x</button>
+      <button class="speed-mini-btn" data-spd="1.6">1.6x</button>
+    </div>
+
+    <span class="orbit-hint-chip">左键拖拽 360° 旋转 · 滚轮缩放 · 右键平移 · 点击 3D 模块精查</span>
+  </footer>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // =========================================================================
+      // 1. PAPER-FAITHFUL MODULE KNOWLEDGE BASE (Attention Is All You Need, 2017)
+      // =========================================================================
+      const AR_STEPS = {
+        1: {
+          inputTokens: ['<BOS>'],
+          predToken: 'I',
+          probs: [
+            { tok: 'I', p: 0.78, color: '#15803d' },
+            { tok: 'We', p: 0.14, color: '#1e40af' },
+            { tok: 'You', p: 0.08, color: '#71717a' }
+          ],
+          alignSrcIdx: 0, // "我"
+          alignDesc: '解码器 <BOS> 查询以 82% 注意力锁定中文“我” → 生成 "I"'
+        },
+        2: {
+          inputTokens: ['<BOS>', 'I'],
+          predToken: 'like',
+          probs: [
+            { tok: 'like', p: 0.72, color: '#15803d' },
+            { tok: 'love', p: 0.20, color: '#1e40af' },
+            { tok: 'have', p: 0.08, color: '#71717a' }
+          ],
+          alignSrcIdx: 1, // "喜欢"
+          alignDesc: '解码器 "I" 查询以 80% 注意力锁定中文“喜欢” → 生成 "like"'
+        },
+        3: {
+          inputTokens: ['<BOS>', 'I', 'like'],
+          predToken: 'cats',
+          probs: [
+            { tok: 'cats', p: 0.658, color: '#15803d' },
+            { tok: 'dogs', p: 0.242, color: '#1e40af' },
+            { tok: 'birds', p: 0.100, color: '#71717a' }
+          ],
+          alignSrcIdx: 2, // "猫"
+          alignDesc: '解码器 "like" 查询以 80% 注意力精准锁定中文“猫” → 生成 "cats"'
+        },
+        4: {
+          inputTokens: ['<BOS>', 'I', 'like', 'cats'],
+          predToken: '<EOS>',
+          probs: [
+            { tok: '<EOS>', p: 0.89, color: '#15803d' },
+            { tok: 'very', p: 0.07, color: '#1e40af' },
+            { tok: 'too', p: 0.04, color: '#71717a' }
+          ],
+          alignSrcIdx: 2,
+          alignDesc: '语义已完整覆盖“我 喜欢 猫” → 输出终止符 <EOS> 结束翻译'
+        }
+      };
+
+      const MODULE_INFO = {
+        overview: {
+          tower: '双塔全景架构',
+          towerBg: '#eff6ff',
+          towerColor: '#1e40af',
+          sec: 'Vaswani et al. (2017) Fig. 1',
+          title: 'Transformer 3D 双塔全景空间',
+          sub: '左侧 Encoder 编码塔并发提取源句语义，右侧 Decoder 解码塔结合跨塔记忆逐词自回归生成译文。',
+          formula: 'Encoder(X) → H_enc (K, V)   |   Decoder(Y_<t, K_enc, V_enc) → P(y_t)',
+          toyDim: 'd=4 · h=2 · L=3',
+          paperDim: 'd=512 · h=8 · N=6',
+          detail: '<strong>3D 空间阅读指南：</strong><br>• <b>垂直 Y 轴</b>代表网络层深（自底向上逐层抽象，可切换 N=1/3/6 并拉动“爆炸展开”）。<br>• <b>前后 Z 轴</b>展开了 Multi-Head 并行注意力头，旋转视角可直接看穿多个独立子空间。<br>• <b>左右外侧琥珀色管道</b>即著名的 <code>+x</code> 残差直通高速路，绕过子层直达 Add & Norm。',
+          calcStep: '源句 ["我","喜欢","猫"] → Encoder(N层) → K_enc, V_enc 跨塔注入',
+          calcOut: '↳ Decoder 自回归循环：<BOS> → I → like → cats → <EOS>'
+        },
+        enc_emb: {
+          tower: 'Encoder · 底层输入',
+          towerBg: '#eff6ff',
+          towerColor: '#1e40af',
+          sec: '§3.4 Embeddings & Softmax',
+          title: '词嵌入与 √d_model 缩放 (Input Embedding)',
+          sub: '将离散中文词元 ID 查表映射为连续语义向量，并乘以 √d_model 放大语义幅值。',
+          formula: 'X_embed = W_E[TokenID] × √d_model',
+          toyDim: '[3] → [3, 4] (×2.0)',
+          paperDim: '[L] → [L, 512] (×22.63)',
+          detail: '<strong>3D 结构解析：</strong>底部 3 块底座代表中文词元（“我”“喜欢”“猫”），上方竖起的彩色 3D 柱阵直观呈现 <code>d_model</code> 维连续向量的幅值高低。<br><strong>为何乘以 √d_model？</strong> 论文 §3.4 指出：词嵌入初始化方差较小，乘以 √d_model 可避免下一步相加的 [-1, +1] 位置编码波将词义淹没。',
+          calcStep: '"喜欢" W_E[102] = [0.10, 0.25, -0.05, 0.40] × √4(2.0)',
+          calcOut: '↳ X_embed["喜欢"] = [0.20, 0.50, -0.10, 0.80]（模长翻倍）'
+        },
+        enc_pe: {
+          tower: 'Encoder · 位置注入',
+          towerBg: '#f0fdfa',
+          towerColor: '#0f766e',
+          sec: '§3.5 Positional Encoding',
+          title: '正余弦位置编码 (Positional Encoding)',
+          sub: 'Transformer 抛弃了 RNN 循环结构，必须注入多频正余弦几何波来标定词语先后顺序。',
+          formula: 'PE(pos, 2i) = sin(pos / 10000^(2i/d))   |   PE(pos, 2i+1) = cos(...)',
+          toyDim: 'X + PE → [3, 4]',
+          paperDim: 'X + PE → [L, 512]',
+          detail: '<strong>3D 结构解析：</strong>左侧飘入的青蓝色 3D 双频正弦/余弦波带直观展示了高频维度（分辨相邻词）与低频维度（分辨长距离语序），通过 <code>⊕</code> 球体直接与词嵌入逐元素叠加。<br><strong>几何优势：</strong>任意相对偏移 <code>k</code> 的位置编码 <code>PE(pos+k)</code> 均可表示为 <code>PE(pos)</code> 的线性旋转变换。',
+          calcStep: 'pos=1("喜欢"): PE = [sin(1), cos(1), sin(0.01), cos(0.01)] = [0.84, 0.54, 0.01, 1.00]',
+          calcOut: '↳ X_in["喜欢"] = X_embed + PE = [1.04, 1.04, -0.09, 1.80]'
+        },
+        enc_mha: {
+          tower: 'Encoder · 子层 1',
+          towerBg: '#eff6ff',
+          towerColor: '#1e40af',
+          sec: '§3.2.2 Multi-Head Attention',
+          title: '多头自注意力机制 (Multi-Head Self-Attention)',
+          sub: '沿 Z 轴并行分裂为多个独立注意力头，让每个中文字在全局同时捕捉语法、指代与修饰关联。',
+          formula: 'MultiHead(Q,K,V) = Concat(head₁,…,head_h)·W^O\nhead_i = softmax(Q_i · K_iᵀ / √d_k) · V_i',
+          toyDim: 'h=2 · d_k=2 → [3, 4]',
+          paperDim: 'h=8 · d_k=64 → [L, 512]',
+          detail: '<strong>3D 结构解析：</strong>旋转视角可清晰看到沿 <b>Z 轴前后并行排列的多片独立注意力头薄板</b>（Head 1…Head 4）。底部分流 Q/K/V 导轨，板间弧形蓝光表示词元双向自注意力权重，顶部由 <code>Concat · W^O</code> 汇总回 <code>d_model</code> 维度。<br><strong>为何除以 √d_k？</strong> 防止高维点积方差过大把 Softmax 推入梯度消失饱和区。',
+          calcStep: 'Score["喜欢"] = [1.41, 3.37, 0.0] / √2 → Softmax = [20%, 80%, 0%]',
+          calcOut: '↳ Concat(Head₁, Head₂)·W^O = [1.25, 1.65, 1.90, 2.70]'
+        },
+        enc_an1: {
+          tower: 'Encoder · 残差与归一化 ①',
+          towerBg: '#fffbeb',
+          towerColor: '#b45309',
+          sec: '§3.1 Residual & LayerNorm',
+          title: '残差直通高速路 + LayerNorm (Add & Norm ①)',
+          sub: '外侧 3D 琥珀色旁路直接把未失真的输入 x 送入 ⊕ 节点，与注意力输出合流后再做层归一化。',
+          formula: 'Output = LayerNorm(x + Sublayer(x))\nLN(v) = γ · (v − μ) / √(σ² + ε) + β',
+          toyDim: 'μ=6.0→0 · σ=3.74→1',
+          paperDim: 'Post-LN / Pre-LN [L, 512]',
+          detail: '<strong>3D 结构解析：</strong>左塔外侧（<code>-X</code> 方向）清晰架设了一条绕过 MHA 的 <b>3D 弧形残差管道</b>，直插本层左侧的 <code>⊕</code> 加法球体。<br><strong>深层网络生命线：</strong>反向传播时梯度可沿残差高速路无衰减回传至底层；LayerNorm 随后将每条词向量的均值拉回 0、方差稳压至 1，防止深层数值爆炸。',
+          calcStep: 'x_add = x + MHA(x) = [2.0, 6.0, 4.0, 12.0] (μ=6.0, σ=3.742)',
+          calcOut: '↳ LayerNorm(γ=2,β=1) = [-1.14, 1.00, -0.07, 4.21]'
+        },
+        enc_ffn: {
+          tower: 'Encoder · 子层 2',
+          towerBg: '#fff7ed',
+          towerColor: '#c2410c',
+          sec: '§3.3 Position-wise FFN',
+          title: '前馈神经网络 (Position-wise FFN · 4× 升维)',
+          sub: '对每个词元独立执行“4 倍宽维空间投影 → ReLU 非线性筛选 → 压缩回原维”的知识提纯。',
+          formula: 'FFN(x) = max(0, x·W₁ + b₁)·W₂ + b₂',
+          toyDim: '[3,4] → [3,16] → [3,4]',
+          paperDim: '512 → 2048 (4×) → 512',
+          detail: '<strong>3D 结构解析：</strong>本模块采用醒目的 <b>三层宽窄汉堡体结构</b>——下层 <code>d_model</code> 输入、中层骤然展宽的 <b>4× d_ff 隐层方阵</b>（亮橙色立方体代表 ReLU > 0 激活的语义神经元，暗灰平块代表被截断归零的负响应）、上层 <code>W₂</code> 投影压缩回 <code>d_model</code>。<br><strong>定位分工：</strong>MHA 负责“词与词横向交流”，FFN 负责“单字纵向语义精炼与记忆检索”。',
+          calcStep: '升维 h₁=[2.5,-1.2,0.8,-0.5,3.1…] → ReLU 负值归零 → [2.5,0,0.8,0,3.1…]',
+          calcOut: '↳ W₂ 降维输出 FFN_out = [0.65, 1.40, 0.25, 1.95]'
+        },
+        enc_an2: {
+          tower: 'Encoder · 残差与层堆叠 ②',
+          towerBg: '#fffbeb',
+          towerColor: '#b45309',
+          sec: '§3.1 Encoder Stack (N×)',
+          title: 'FFN 残差 Add & Norm ② 与 N 层垂直堆叠',
+          sub: '第二条残差高速路绕过 FFN 汇入层归一化，完成单层编码并向上传递至下一 Encoder Layer。',
+          formula: 'H^(l) = LayerNorm(Z^(l) + FFN(Z^(l)))   (l = 1 … N)',
+          toyDim: 'N=3 (可切换 N=1 / N=6)',
+          paperDim: 'N=6 串联堆叠 → H_enc',
+          detail: '<strong>3D 结构解析：</strong>拉动左侧控制栏的<b>“层间立体爆炸展开”</b>滑块，或切换 <b>N=6 论文模式</b>，即可看到 6 个完全同构的编码层沿 Y 轴层层攀升。低层捕捉词法短语，高层凝练全句逻辑与深层指代，最终在塔顶产出全局记忆张量 <code>H_enc</code>。',
+          calcStep: 'Layer 1 → Layer 2 → … → Layer N 逐层提炼上下文表征',
+          calcOut: '↳ 塔顶产出全句记忆 H_enc："我"[3.0,-2.0..], "猫"[10.92,2.76..]'
+        },
+        bridge: {
+          tower: '跨塔内存桥 · Cross-Tower',
+          towerBg: '#f5f3ff',
+          towerColor: '#5b4b8a',
+          sec: '§3.2.3 Encoder-Decoder Attention',
+          title: '跨塔记忆桥 (H_enc → K_enc, V_enc)',
+          sub: '从 Encoder 塔顶提取全局中文记忆，线性映射为索引键 K_enc 与语义值 V_enc，跨空注入每一层解码器！',
+          formula: 'K_enc = H_enc · W^K_cross     |     V_enc = H_enc · W^V_cross',
+          toyDim: 'H_enc[3,4] → K,V[3,4]',
+          paperDim: '注入全部 N=6 层 Decoder',
+          detail: '<strong>3D 结构解析：</strong>注意看跨越左右双塔中央峡谷的 <b>双股紫色/靛蓝 3D 拱桥管道</b>！遵循《Attention Is All You Need》论文原图 Fig. 1：并非仅传给 Decoder 底层，而是从 Encoder 顶层分支，同时注入 <b>每一层 Decoder</b> 的 Cross-Attention 模块。<br><strong>一次编码，多次查询：</strong>解码生成每个英文词时，Encoder 记忆库只需算一次并复用。',
+          calcStep: 'K_enc 负责响应“解码器在查哪个中文词？”，V_enc 携带对应语义载荷',
+          calcOut: '↳ 持续向 Decoder Layer 1…N 输送 [我, 喜欢, 猫] 的 K/V 记忆'
+        },
+        dec_emb: {
+          tower: 'Decoder · 右移输入',
+          towerBg: '#f0fdf4',
+          towerColor: '#15803d',
+          sec: '§3.1 Outputs (Shifted Right)',
+          title: '解码端右移输入与位置编码 (Shifted Right)',
+          sub: '将已生成的英文前缀（开头补 <BOS> 触发词）右移一位送入解码塔底，经词嵌入与 +PE 位置编码启动本步预测。',
+          formula: 'Y_in = Embed(ShiftedRight(Y_<t)) × √d_model + PE',
+          toyDim: 't=3: [<BOS>, I, like]',
+          paperDim: '逐步增长至 <EOS> 终止',
+          detail: '<strong>3D 结构解析：</strong>切换左侧控制栏的 <b>Decoder 自回归生成步（t=1 / t=2 / t=3 / t=4）</b>，可实时观察右塔底部的 3D 英文词元底座如何逐拍递增，右侧的青蓝色 PE 位置波同步注入当前位置序。<br><strong>为何要右移一位？</strong> 在位置 t-1 看到已生成的前缀，才能在不泄题的前提下预测第 t 个新词。',
+          calcStep: '当前步输入右移前缀 → 查英文词表 × √d_model → 叠加 +PE 正余弦波',
+          calcOut: '↳ 送入 Decoder Layer 1 准备执行因果掩码自注意力'
+        },
+        dec_mask: {
+          tower: 'Decoder · 子层 1',
+          towerBg: '#fef2f2',
+          towerColor: '#b91c1c',
+          sec: '§3.2.3 Masked Multi-Head',
+          title: '因果掩码多头自注意力 (Masked Multi-Head)',
+          sub: '在并行多头自注意力中竖起上三角 -∞ 屏障，严禁已生成词元“偷看”未来尚未出现的词。',
+          formula: 'MaskedAttn(Q,K,V) = softmax(Q·Kᵀ/√d_k + M_causal) · V\nM_ij = 0 (j ≤ i)  |  M_ij = -∞ (j > i)',
+          toyDim: '上三角 -∞ → Softmax 0%',
+          paperDim: '保证严格自回归因果律',
+          detail: '<strong>3D 结构解析：</strong>注意模块内部斜插的 <b>半透明猩红色 3D 上三角屏障板（-∞ Shield）</b>！它物理阻断了过去位置指向未来位置的注意力通道——因为 <code>e^(-∞) = 0</code>，所以 <code>"I"</code> 只能看到 <code><BOS>, I</code>，绝无法偷看后面的 <code>"like"</code> 或 <code>"cats"</code>。',
+          calcStep: '分数矩阵上三角叠加 -∞：["<BOS>", "I", "like"] 仅下三角开放权重',
+          calcOut: '↳ "like" 融合前文 ["<BOS>", "I", "like"] 形成待查上下文向量'
+        },
+        dec_an1: {
+          tower: 'Decoder · 残差与归一化 ①',
+          towerBg: '#fffbeb',
+          towerColor: '#b45309',
+          sec: '§3.1 Decoder Add & Norm ①',
+          title: '解码残差直通与查询向量生成 (Q_dec)',
+          sub: '右塔外侧（+X 方向）残差管道绕过掩码注意力汇入 ⊕ 节点，归一化后产出跨语言查询 Q_dec。',
+          formula: 'Q_dec = LayerNorm(Y_in + MaskedMHA(Y_in)) · W^Q_cross',
+          toyDim: '输出 Q_dec [t, 4]',
+          paperDim: '作为 Cross-Attn 的 Query',
+          detail: '<strong>3D 结构解析：</strong>与编码塔镜像对称，解码塔的所有三条 3D 残差高速路均架设在右塔外侧（<code>+X</code> 方向），确保视觉动线与中央跨塔桥互不遮挡。本层输出承载了“我已经译出了 I like，下一个词该翻什么？”的精准查询意图 <code>Q_dec</code>。',
+          calcStep: '残差相加 y + MaskedMHA(y) → LayerNorm 零均值单位方差稳压',
+          calcOut: '↳ 向上送入 Cross-Attention 充当 Query 检索中文记忆'
+        },
+        dec_cross: {
+          tower: 'Decoder · 子层 2（翻译心脏）',
+          towerBg: '#f5f3ff',
+          towerColor: '#5b4b8a',
+          sec: '§3.2.3 Encoder-Decoder Cross-Attn',
+          title: '跨塔交叉注意力 (Multi-Head Cross-Attention)',
+          sub: '用解码端查询 Q_dec 去匹配编码端传来的中文 K_enc，锁定目标中文字并抽走其语义特征 V_enc！',
+          formula: 'CrossAttn = softmax(Q_dec · K_encᵀ / √d_k) · V_enc',
+          toyDim: 'Q[dec] × K,V[enc] → [t,4]',
+          paperDim: '中英跨语言语义精准对齐',
+          detail: '<strong>3D 结构解析：</strong>整个 Transformer 的翻译核心！从下方垂直升起的是解码端 <code>Q_dec</code>，从左侧峡谷凌空飞入的是编码塔 <code>K_enc, V_enc</code>；两者在多头薄板内交汇，激发出跨越双塔的 <b>3D 语义对齐光束</b>（例如 t=3 时以 80% 权重直指中文“猫”）。',
+          calcStep: 'Q_dec("like") · K_encᵀ/√2 = [0.10, 0.10, 2.18] → Softmax = [10%, 10%, 80%]',
+          calcOut: '↳ 抽走 80% V_enc("猫") → Cross_out = [9.12, 2.49, -1.28, 0.59]'
+        },
+        dec_ffn: {
+          tower: 'Decoder · 子层 3 & 残差',
+          towerBg: '#fff7ed',
+          towerColor: '#c2410c',
+          sec: '§3.3 Decoder FFN & Add+Norm',
+          title: '解码前馈网络 (FFN) 与深层提纯',
+          sub: '将跨语言对齐得到的语义向量在 4× 隐层空间中重塑为地道的目标语言（英文）词特征表示。',
+          formula: 'H_final = LayerNorm(C + FFN(C))   (经过全部 N 层解码器)',
+          toyDim: '[t,4] → [t,16] → [t,4]',
+          paperDim: '512 → 2048 → 512 (×N层)',
+          detail: '<strong>3D 结构解析：</strong>同样采用宽体 4× ReLU 神经元矩阵 + 右侧外置残差高速路。它把刚从中文端抽回来的“猫”语义与英文前文“I like”融合，自动调整复数形态与英语搭配特征，产出最终表征 <code>H_final</code>。',
+          calcStep: 'Cross_out + 残差 → 4× 升维 ReLU 激活 → W₂ 投影 + 顶层 LayerNorm',
+          calcOut: '↳ 产出高辨识度英文目标特征 H_final → 直送塔顶 Linear'
+        },
+        dec_out: {
+          tower: 'Output Head · 自回归闭环',
+          towerBg: '#f0fdf4',
+          towerColor: '#15803d',
+          sec: '§3.4 Linear + Softmax Generation',
+          title: 'Linear 词表打分、Softmax 概率柱与自回归闭环',
+          sub: '将顶层向量映射至全词表 Logits，经 Softmax 选出最高概率英文词，沿右侧 3D 绿色回传通道拼入下一步！',
+          formula: 'z = H_final · W_vocab   |   P(w_i) = e^(z_i) / Σ e^(z_j)   |   ŷ = argmax P',
+          toyDim: 'Logits → "cats" 65.8%',
+          paperDim: 'd=512 → |V|≈37,000 词表',
+          detail: '<strong>3D 结构解析：</strong>右塔之巅矗立着梯形 <b>Linear 投影棱台</b> 与实时跃动的 <b>3D Softmax 概率天际线柱状图</b>。胜出词元随后化作绿色数据流，沿着最右侧宏伟的 <b>3D 自回归回传管道</b> 俯冲回到解码塔底部的 Shifted Right 输入槽，触发下一个词的预测，直至输出 <code><EOS></code>！',
+          calcStep: 't=3 Logits: cats=2.0, dogs=1.0, birds=0.1 → e^z = [7.39, 2.72, 1.11]',
+          calcOut: '↳ Softmax: cats 65.8% 胜出 → 回传拼成 [<BOS>, I, like, cats]!'
+        }
+      };
+
+      // =========================================================================
+      // 2. 14-STAGE GUIDED 3D TOUR (Aligned with Paper & Optimal Camera Angles)
+      // =========================================================================
+      const GUIDED_STAGES = [
+        { id: 'overview', label: '全景总览 · 双塔 3D 架构',     cam: { yaw: -0.44, pitch: 0.28, dist: 1240, tx: 0,    ty: 330, tz: 0 },   activePulse: 'all' },
+        { id: 'enc_emb',  label: '① Encoder 词嵌入 ×√d',        cam: { yaw: -0.58, pitch: 0.34, dist: 640,  tx: -235, ty: 58,  tz: 15 },  activePulse: 'enc_emb' },
+        { id: 'enc_pe',   label: '② Encoder 3D 位置编码 +PE',    cam: { yaw: -0.82, pitch: 0.28, dist: 610,  tx: -265, ty: 122, tz: 15 },  activePulse: 'enc_pe' },
+        { id: 'enc_mha',  label: '③ Encoder 多头自注意力 (Z轴)',  cam: { yaw: -0.96, pitch: 0.44, dist: 610,  tx: -230, ty: 270, tz: 0 },   activePulse: 'enc_mha' },
+        { id: 'enc_an1',  label: '④ Encoder 残差高速 + Add&Norm', cam: { yaw: -1.16, pitch: 0.24, dist: 620,  tx: -270, ty: 320, tz: 0 },   activePulse: 'enc_an1' },
+        { id: 'enc_ffn',  label: '⑤ Encoder 前馈 FFN (4× 升维)', cam: { yaw: -0.54, pitch: 0.36, dist: 600,  tx: -230, ty: 375, tz: 0 },   activePulse: 'enc_ffn' },
+        { id: 'enc_an2',  label: '⑥ Encoder N× 堆叠与记忆塔顶',  cam: { yaw: -0.46, pitch: 0.26, dist: 920,  tx: -220, ty: 390, tz: 0 },   activePulse: 'enc_an2' },
+        { id: 'bridge',   label: '⑦ 跨塔记忆桥 K_enc, V_enc',     cam: { yaw: -0.22, pitch: 0.24, dist: 860,  tx: 0,    ty: 430, tz: 0 },   activePulse: 'bridge' },
+        { id: 'dec_emb',  label: '⑧ Decoder 右移输入与 +PE',      cam: { yaw: 0.56,  pitch: 0.32, dist: 640,  tx: 235,  ty: 85,  tz: 15 },  activePulse: 'dec_emb' },
+        { id: 'dec_mask', label: '⑨ Decoder 掩码自注意力 (-∞)',   cam: { yaw: 0.88,  pitch: 0.42, dist: 620,  tx: 235,  ty: 245, tz: 0 },   activePulse: 'dec_mask' },
+        { id: 'dec_an1',  label: '⑩ Decoder 残差与查询 Q_dec',    cam: { yaw: 1.12,  pitch: 0.24, dist: 630,  tx: 270,  ty: 295, tz: 0 },   activePulse: 'dec_an1' },
+        { id: 'dec_cross',label: '⑪ Decoder 跨塔交叉注意力',      cam: { yaw: 0.34,  pitch: 0.30, dist: 760,  tx: 95,   ty: 365, tz: 0 },   activePulse: 'dec_cross' },
+        { id: 'dec_ffn',  label: '⑫ Decoder FFN 跨语境提纯',      cam: { yaw: 0.62,  pitch: 0.34, dist: 620,  tx: 235,  ty: 435, tz: 0 },   activePulse: 'dec_ffn' },
+        { id: 'dec_out',  label: '⑬ Linear + Softmax 自回归闭环', cam: { yaw: 0.48,  pitch: 0.25, dist: 920,  tx: 255,  ty: 470, tz: 0 },   activePulse: 'dec_out' }
+      ];
+
+      const CAM_PRESETS = {
+        overview: { yaw: -0.44, pitch: 0.28, dist: 1240, tx: 0,    ty: 330, tz: 0 },
+        encoder:  { yaw: -0.64, pitch: 0.28, dist: 840,  tx: -230, ty: 310, tz: 0 },
+        decoder:  { yaw: 0.62,  pitch: 0.28, dist: 880,  tx: 235,  ty: 360, tz: 0 },
+        mha:      { yaw: -1.04, pitch: 0.54, dist: 740,  tx: -120, ty: 310, tz: 0 },
+        bridge:   { yaw: -0.14, pitch: 0.22, dist: 860,  tx: 0,    ty: 420, tz: 0 },
+        residual: { yaw: -1.32, pitch: 0.22, dist: 820,  tx: -230, ty: 330, tz: 0 }
+      };
+
+      // =========================================================================
+      // 3. APPLICATION STATE & CAMERA RIG
+      // =========================================================================
+      const state = {
+        numLayers: 3,        // 1, 3, or 6
+        focusLayer: 1,       // 0-indexed active layer
+        explode: 0.35,       // 0..1 vertical separation between N layers
+        headSpread: 0.60,    // 0.15..1.0 Z-axis spread of Multi-Head slabs
+        arStep: 3,           // 1..4 autoregressive decoding step
+        showEnclosure: true,
+        showResidual: true,
+        showLabels: true,
+        showBeams: true,
+        autoRotate: false,
+        autoCam: true,
+        flowPlaying: true,
+        flowSpeed: 1.0,
+        stageIdx: 0,
+        selectedModule: 'overview',
+        hoveredModule: null,
+        panelsHidden: false,
+        time: 0
+      };
+
+      const cam = {
+        yaw: -0.44, pitch: 0.28, dist: 1240, tx: 0, ty: 330, tz: 0,
+        goalYaw: -0.44, goalPitch: 0.28, goalDist: 1240, goalTx: 0, goalTy: 330, goalTz: 0
+      };
+
+      const canvas = document.getElementById('canvas-3d');
+      const ctx = canvas.getContext('2d');
+      let W = window.innerWidth;
+      let H = window.innerHeight;
+      let DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+      function resizeCanvas() {
+        W = window.innerWidth;
+        H = window.innerHeight;
+        DPR = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.round(W * DPR);
+        canvas.height = Math.round(H * DPR);
+        canvas.style.width = W + 'px';
+        canvas.style.height = H + 'px';
+      }
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+
+      // =========================================================================
+      // 4. TRUE 3D MATH, PROJECTION, SHADING & DEPTH-SORTED PRIMITIVE ENGINE
+      // =========================================================================
+      const LIGHT_DIR = normalize3({ x: -0.42, y: 0.80, z: 0.43 });
+
+      function normalize3(v) {
+        const l = Math.hypot(v.x, v.y, v.z) || 1;
+        return { x: v.x / l, y: v.y / l, z: v.z / l };
+      }
+      function sub3(a, b) { return { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z }; }
+      function dot3(a, b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+      function cross3(a, b) {
+        return {
+          x: a.y * b.z - a.z * b.y,
+          y: a.z * b.x - a.x * b.z,
+          z: a.x * b.y - a.y * b.x
+        };
+      }
+      function lerp(a, b, t) { return a + (b - a) * t; }
+
+      // Camera basis cache updated once per frame
+      let camPos = { x: 0, y: 0, z: 1000 };
+      let camRight = { x: 1, y: 0, z: 0 };
+      let camUp = { x: 0, y: 1, z: 0 };
+      let camFwd = { x: 0, y: 0, z: -1 };
+      let focalLen = 900;
+
+      function updateCameraBasis() {
+        const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+        const cy = Math.cos(cam.yaw),   sy = Math.sin(cam.yaw);
+        camPos = {
+          x: cam.tx + cam.dist * cp * sy,
+          y: cam.ty + cam.dist * sp,
+          z: cam.tz + cam.dist * cp * cy
+        };
+        camFwd = normalize3({ x: cam.tx - camPos.x, y: cam.ty - camPos.y, z: cam.tz - camPos.z });
+        camRight = normalize3(cross3(camFwd, { x: 0, y: 1, z: 0 }));
+        camUp = cross3(camRight, camFwd);
+        focalLen = Math.min(W, H) * 1.18;
+      }
+
+      function worldToCam(p) {
+        const dx = p.x - camPos.x;
+        const dy = p.y - camPos.y;
+        const dz = p.z - camPos.z;
+        return {
+          x: dx * camRight.x + dy * camRight.y + dz * camRight.z,
+          y: dx * camUp.x    + dy * camUp.y    + dz * camUp.z,
+          z: dx * camFwd.x   + dy * camFwd.y   + dz * camFwd.z
+        };
+      }
+
+      function projectPoint(p) {
+        const c = worldToCam(p);
+        if (c.z <= 12) return null;
+        const s = focalLen / c.z;
+        return {
+          sx: W * 0.5 + c.x * s,
+          sy: H * 0.52 - c.y * s,
+          cz: c.z,
+          scale: s
+        };
+      }
+
+      function hexToRgb(hex) {
+        const h = hex.replace('#', '');
+        const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+        return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+      }
+
+      function shadeColor(hex, intensity, alpha = 1) {
+        const c = hexToRgb(hex);
+        // Subtle architectural ceramic shading: highlights slightly warm white, shadows clean cool stone
+        let r, g, b;
+        if (intensity >= 1) {
+          const k = Math.min(0.45, (intensity - 1) * 0.85);
+          r = Math.round(lerp(c.r, 255, k));
+          g = Math.round(lerp(c.g, 253, k));
+          b = Math.round(lerp(c.b, 249, k));
+        } else {
+          const k = Math.max(0.55, intensity);
+          r = Math.round(c.r * k);
+          g = Math.round(c.g * k * 0.99);
+          b = Math.round(c.b * k * 0.97);
+        }
+        return alpha < 1 ? `rgba(${r},${g},${b},${alpha.toFixed(3)})` : `rgb(${r},${g},${b})`;
+      }
+
+      // Render Queue & Hit-Test Registry (rebuilt per frame)
+      let drawList = [];
+      let hitPolys = [];
+      let labelList = [];
+
+      function addQuad3D(pts, fillHex, strokeStyle, lineWidth, alpha = 1, hitId = null, depthBias = 0, forceTwoSided = false) {
+        const proj = pts.map(projectPoint);
+        if (proj.some(p => !p)) return;
+        const e1 = sub3(pts[1], pts[0]);
+        const e2 = sub3(pts[2], pts[0]);
+        const normal = normalize3(cross3(e1, e2));
+        // View vector from surface to camera
+        const center = {
+          x: (pts[0].x + pts[1].x + pts[2].x + pts[3].x) * 0.25,
+          y: (pts[0].y + pts[1].y + pts[2].y + pts[3].y) * 0.25,
+          z: (pts[0].z + pts[1].z + pts[2].z + pts[3].z) * 0.25
+        };
+        const toCam = normalize3(sub3(camPos, center));
+        const facing = dot3(normal, toCam);
+        if (!forceTwoSided && facing <= -0.02) return;
+
+        const ndl = dot3(normal, LIGHT_DIR);
+        const hemi = 0.5 + 0.5 * normal.y;
+        const lum = 0.68 + Math.max(0, ndl) * 0.36 + hemi * 0.14;
+        const avgZ = (proj[0].cz + proj[1].cz + proj[2].cz + proj[3].cz) * 0.25;
+
+        drawList.push({
+          z: avgZ + depthBias,
+          draw: () => {
+            ctx.beginPath();
+            ctx.moveTo(proj[0].sx, proj[0].sy);
+            ctx.lineTo(proj[1].sx, proj[1].sy);
+            ctx.lineTo(proj[2].sx, proj[2].sy);
+            ctx.lineTo(proj[3].sx, proj[3].sy);
+            ctx.closePath();
+            if (fillHex) {
+              ctx.fillStyle = shadeColor(fillHex, lum, alpha);
+              ctx.fill();
+            }
+            if (strokeStyle) {
+              ctx.strokeStyle = strokeStyle;
+              ctx.lineWidth = lineWidth;
+              ctx.lineJoin = 'round';
+              ctx.stroke();
+            }
+          }
+        });
+
+        if (hitId) {
+          hitPolys.push({
+            id: hitId,
+            z: avgZ,
+            pts: proj.map(p => ({ x: p.sx, y: p.sy }))
+          });
+        }
+      }
+
+      // 3D Solid Architectural Prism (center x,y,z, dimensions w,h,d)
+      function addBox3D(cx, cy, cz, w, h, d, opts = {}) {
+        const {
+          fill = '#ffffff',
+          topFill = null,
+          stroke = 'rgba(24,24,27,0.16)',
+          lineWidth = 1.1,
+          alpha = 1,
+          hitId = null,
+          highlight = false,
+          highlightColor = '#1e40af',
+          depthBias = 0,
+          wireframeOnly = false
+        } = opts;
+
+        const hx = w * 0.5, hy = h * 0.5, hz = d * 0.5;
+        const v = [
+          { x: cx - hx, y: cy - hy, z: cz - hz }, // 0: L B Back
+          { x: cx + hx, y: cy - hy, z: cz - hz }, // 1: R B Back
+          { x: cx + hx, y: cy + hy, z: cz - hz }, // 2: R T Back
+          { x: cx - hx, y: cy + hy, z: cz - hz }, // 3: L T Back
+          { x: cx - hx, y: cy - hy, z: cz + hz }, // 4: L B Front
+          { x: cx + hx, y: cy - hy, z: cz + hz }, // 5: R B Front
+          { x: cx + hx, y: cy + hy, z: cz + hz }, // 6: R T Front
+          { x: cx - hx, y: cy + hy, z: cz + hz }  // 7: L T Front
+        ];
+
+        // Counter-clockwise winding viewed from outside -> outward normal
+        const faces = [
+          { idx: [4, 5, 6, 7], col: fill },           // Front (+Z)
+          { idx: [1, 0, 3, 2], col: fill },           // Back (-Z)
+          { idx: [5, 1, 2, 6], col: fill },           // Right (+X)
+          { idx: [0, 4, 7, 3], col: fill },           // Left (-X)
+          { idx: [7, 6, 2, 3], col: topFill || fill },// Top (+Y)
+          { idx: [0, 1, 5, 4], col: fill }            // Bottom (-Y)
+        ];
+
+        const st = highlight ? highlightColor : stroke;
+        const lw = highlight ? Math.max(2.0, lineWidth * 1.65) : lineWidth;
+
+        for (const f of faces) {
+          addQuad3D(
+            f.idx.map(i => v[i]),
+            wireframeOnly ? null : f.col,
+            st,
+            lw,
+            alpha,
+            hitId,
+            depthBias,
+            alpha < 0.85
+          );
+        }
+      }
+
+      // Translucent Glass Enclosure Box (draws subtle glass walls behind + crisp dashed outer edges)
+      function addGlassEnclosure3D(cx, cy, cz, w, h, d, tintHex, strokeColor, labelText) {
+        const hx = w * 0.5, hy = h * 0.5, hz = d * 0.5;
+        const v = [
+          { x: cx - hx, y: cy - hy, z: cz - hz },
+          { x: cx + hx, y: cy - hy, z: cz - hz },
+          { x: cx + hx, y: cy + hy, z: cz - hz },
+          { x: cx - hx, y: cy + hy, z: cz - hz },
+          { x: cx - hx, y: cy - hy, z: cz + hz },
+          { x: cx + hx, y: cy - hy, z: cz + hz },
+          { x: cx + hx, y: cy + hy, z: cz + hz },
+          { x: cx - hx, y: cy + hy, z: cz + hz }
+        ];
+        const faces = [
+          [4, 5, 6, 7], [1, 0, 3, 2], [5, 1, 2, 6],
+          [0, 4, 7, 3], [7, 6, 2, 3], [0, 1, 5, 4]
+        ];
+        // Subtle floor plate inside each layer enclosure
+        addQuad3D([v[0], v[1], v[5], v[4]], tintHex, strokeColor, 1.0, 0.16, null, 18, true);
+
+        const edges = [
+          [0,1],[1,2],[2,3],[3,0],
+          [4,5],[5,6],[6,7],[7,4],
+          [0,4],[1,5],[2,6],[3,7]
+        ];
+        for (const [a, b] of edges) {
+          addLine3D(v[a], v[b], strokeColor, 1.1, [5, 4], 0.65, 8);
+        }
+        // Soft back faces for volumetric depth without obscuring inside
+        for (const f of faces) {
+          const pts = f.map(i => v[i]);
+          const e1 = sub3(pts[1], pts[0]);
+          const e2 = sub3(pts[2], pts[0]);
+          const n = normalize3(cross3(e1, e2));
+          const c = { x: (pts[0].x+pts[2].x)*0.5, y: (pts[0].y+pts[2].y)*0.5, z: (pts[0].z+pts[2].z)*0.5 };
+          const facing = dot3(n, normalize3(sub3(camPos, c)));
+          if (facing < 0) {
+            addQuad3D(pts, tintHex, null, 0, 0.08, null, 28, true);
+          }
+        }
+        if (labelText && state.showLabels) {
+          const anchor = { x: cx - hx - 12, y: cy + hy - 8, z: cz + hz };
+          addLabel3D(anchor, labelText, '#ffffff', strokeColor, 10.5, true);
+        }
+      }
+
+      function addLine3D(pA, pB, color, width = 2, dash = null, alpha = 1, depthBias = 0) {
+        const a = projectPoint(pA);
+        const b = projectPoint(pB);
+        if (!a || !b) return;
+        const avgZ = (a.cz + b.cz) * 0.5;
+        const scaledW = Math.max(0.9, width * ((a.scale + b.scale) * 0.5) * 0.9);
+        drawList.push({
+          z: avgZ + depthBias,
+          draw: () => {
+            ctx.save();
+            ctx.globalAlpha = alpha;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = scaledW;
+            ctx.lineCap = 'round';
+            if (dash) ctx.setLineDash(dash);
+            ctx.beginPath();
+            ctx.moveTo(a.sx, a.sy);
+            ctx.lineTo(b.sx, b.sy);
+            ctx.stroke();
+            ctx.restore();
+          }
+        });
+      }
+
+      function addSphere3D(p, radius, fillHex, strokeHex = '#ffffff', symbol = null, hitId = null, depthBias = -4) {
+        const pr = projectPoint(p);
+        if (!pr) return;
+        const r = Math.max(3, radius * pr.scale);
+        drawList.push({
+          z: pr.cz + depthBias,
+          draw: () => {
+            ctx.save();
+            // Soft volumetric shading gradient
+            const grad = ctx.createRadialGradient(pr.sx - r * 0.32, pr.sy - r * 0.32, r * 0.12, pr.sx, pr.sy, r);
+            grad.addColorStop(0, shadeColor(fillHex, 1.38));
+            grad.addColorStop(0.65, fillHex);
+            grad.addColorStop(1, shadeColor(fillHex, 0.68));
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(pr.sx, pr.sy, r, 0, Math.PI * 2);
+            ctx.fill();
+            if (strokeHex) {
+              ctx.strokeStyle = strokeHex;
+              ctx.lineWidth = Math.max(1.2, r * 0.14);
+              ctx.stroke();
+            }
+            if (symbol && r >= 7) {
+              ctx.fillStyle = '#ffffff';
+              ctx.font = `800 ${Math.round(r * 1.15)}px ${getMonoFont()}`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(symbol, pr.sx, pr.sy + 0.5);
+            }
+            ctx.restore();
+          }
+        });
+        if (hitId) {
+          hitPolys.push({
+            id: hitId,
+            z: pr.cz,
+            pts: [
+              { x: pr.sx - r, y: pr.sy - r },
+              { x: pr.sx + r, y: pr.sy - r },
+              { x: pr.sx + r, y: pr.sy + r },
+              { x: pr.sx - r, y: pr.sy + r }
+            ]
+          });
+        }
+      }
+
+      function evalCubicBezier3D(p0, p1, p2, p3, t) {
+        const u = 1 - t;
+        const tt = t * t, uu = u * u;
+        const uuu = uu * u, ttt = tt * t;
+        return {
+          x: uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x,
+          y: uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y,
+          z: uuu * p0.z + 3 * uu * t * p1.z + 3 * u * tt * p2.z + ttt * p3.z
+        };
+      }
+
+      // 3D Smooth Conduit Tube with Optional Animated Signal Pulses
+      function addConduitBezier3D(p0, p1, p2, p3, opts = {}) {
+        const {
+          color = '#1e40af',
+          width = 3.2,
+          alpha = 0.88,
+          segments = 22,
+          dashed = false,
+          pulseCount = 0,
+          pulseSpeed = 0.45,
+          pulseRadius = 5.5,
+          pulsePhaseOffset = 0,
+          halo = false,
+          arrow = false
+        } = opts;
+
+        const pts = [];
+        for (let i = 0; i <= segments; i++) {
+          pts.push(evalCubicBezier3D(p0, p1, p2, p3, i / segments));
+        }
+
+        for (let i = 0; i < segments; i++) {
+          if (halo) {
+            addLine3D(pts[i], pts[i + 1], color, width * 2.5, null, alpha * 0.16, 1);
+          }
+          addLine3D(pts[i], pts[i + 1], color, width, dashed ? [6, 5] : null, alpha, 0);
+        }
+
+        if (arrow && pts.length >= 2) {
+          const tip = pts[pts.length - 1];
+          const prev = pts[pts.length - 2];
+          const a = projectPoint(prev);
+          const b = projectPoint(tip);
+          if (a && b) {
+            const ang = Math.atan2(b.sy - a.sy, b.sx - a.sx);
+            const sz = Math.max(5.5, 8.5 * b.scale);
+            drawList.push({
+              z: b.cz - 2,
+              draw: () => {
+                ctx.save();
+                ctx.translate(b.sx, b.sy);
+                ctx.rotate(ang);
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(-sz, -sz * 0.52);
+                ctx.lineTo(-sz * 0.72, 0);
+                ctx.lineTo(-sz, sz * 0.52);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+              }
+            });
+          }
+        }
+
+        for (let k = 0; k < pulseCount; k++) {
+          const u = ((state.time * pulseSpeed + pulsePhaseOffset + k / pulseCount) % 1 + 1) % 1;
+          const pos = evalCubicBezier3D(p0, p1, p2, p3, u);
+          addSphere3D(pos, pulseRadius, color, '#ffffff', null, null, -6);
+        }
+      }
+
+      // 3D Polyline Conduit (for orthogonal / vertical interconnects)
+      function addPipePath3D(points, opts = {}) {
+        const {
+          color = '#1e40af',
+          width = 3.0,
+          alpha = 0.85,
+          pulseCount = 0,
+          pulseSpeed = 0.5,
+          pulseRadius = 5.0,
+          halo = false,
+          arrow = false
+        } = opts;
+
+        const segLens = [];
+        let totalLen = 0;
+        for (let i = 0; i < points.length - 1; i++) {
+          const len = Math.hypot(
+            points[i + 1].x - points[i].x,
+            points[i + 1].y - points[i].y,
+            points[i + 1].z - points[i].z
+          );
+          segLens.push(len);
+          totalLen += len;
+          if (halo) addLine3D(points[i], points[i + 1], color, width * 2.4, null, alpha * 0.16, 1);
+          addLine3D(points[i], points[i + 1], color, width, null, alpha, 0);
+        }
+
+        if (arrow && points.length >= 2) {
+          const a = projectPoint(points[points.length - 2]);
+          const b = projectPoint(points[points.length - 1]);
+          if (a && b) {
+            const ang = Math.atan2(b.sy - a.sy, b.sx - a.sx);
+            const sz = Math.max(5.5, 8.2 * b.scale);
+            drawList.push({
+              z: b.cz - 2,
+              draw: () => {
+                ctx.save();
+                ctx.translate(b.sx, b.sy);
+                ctx.rotate(ang);
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(-sz, -sz * 0.52);
+                ctx.lineTo(-sz * 0.72, 0);
+                ctx.lineTo(-sz, sz * 0.52);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+              }
+            });
+          }
+        }
+
+        if (pulseCount > 0 && totalLen > 1) {
+          for (let k = 0; k < pulseCount; k++) {
+            let targetD = (((state.time * pulseSpeed + k / pulseCount) % 1 + 1) % 1) * totalLen;
+            for (let i = 0; i < segLens.length; i++) {
+              if (targetD <= segLens[i] || i === segLens.length - 1) {
+                const f = segLens[i] > 0 ? targetD / segLens[i] : 0;
+                const p = {
+                  x: lerp(points[i].x, points[i + 1].x, f),
+                  y: lerp(points[i].y, points[i + 1].y, f),
+                  z: lerp(points[i].z, points[i + 1].z, f)
+                };
+                addSphere3D(p, pulseRadius, color, '#ffffff', null, null, -6);
+                break;
+              }
+              targetD -= segLens[i];
+            }
+          }
+        }
+      }
+
+      function addLabel3D(p, text, bg = 'rgba(255,255,255,0.92)', color = '#18181b', fontSize = 11.5, bold = true, hitId = null) {
+        const pr = projectPoint(p);
+        if (!pr) return;
+        labelList.push({ sx: pr.sx, sy: pr.sy, cz: pr.cz, text, bg, color, fontSize, bold, hitId });
+      }
+
+      function getMonoFont() { return "'JetBrains Mono', 'Cascadia Code', Consolas, monospace"; }
+      function getSansFont() { return "'Microsoft YaHei', 'PingFang SC', 'Inter', system-ui, sans-serif"; }
+
+      // =========================================================================
+      // 5. ARCHITECTURAL 3D SCENE BUILDER (Attention Is All You Need)
+      // =========================================================================
+      function isActiveMod(modId) {
+        const stg = GUIDED_STAGES[state.stageIdx];
+        if (state.selectedModule === modId) return true;
+        if (stg && stg.id === modId) return true;
+        return false;
+      }
+
+      function isFlowing(modId) {
+        const stg = GUIDED_STAGES[state.stageIdx];
+        if (!stg || stg.activePulse === 'all') return true;
+        return stg.activePulse === modId;
+      }
+
+      function drawStudioFloor() {
+        // Subtle architectural drafting floor grid at y = 0
+        const gridMinX = -560, gridMaxX = 560, gridMinZ = -340, gridMaxZ = 340, step = 70;
+        ctx.save();
+        for (let x = gridMinX; x <= gridMaxX; x += step) {
+          const p0 = projectPoint({ x, y: 0, z: gridMinZ });
+          const p1 = projectPoint({ x, y: 0, z: gridMaxZ });
+          if (p0 && p1) {
+            ctx.strokeStyle = x === 0 ? 'rgba(91, 75, 138, 0.16)' : 'rgba(120, 113, 108, 0.10)';
+            ctx.lineWidth = x === 0 ? 1.4 : 1;
+            ctx.beginPath();
+            ctx.moveTo(p0.sx, p0.sy);
+            ctx.lineTo(p1.sx, p1.sy);
+            ctx.stroke();
+          }
+        }
+        for (let z = gridMinZ; z <= gridMaxZ; z += step) {
+          const p0 = projectPoint({ x: gridMinX, y: 0, z });
+          const p1 = projectPoint({ x: gridMaxX, y: 0, z });
+          if (p0 && p1) {
+            ctx.strokeStyle = z === 0 ? 'rgba(120, 113, 108, 0.15)' : 'rgba(120, 113, 108, 0.10)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(p0.sx, p0.sy);
+            ctx.lineTo(p1.sx, p1.sy);
+            ctx.stroke();
+          }
+        }
+
+        // Soft ambient studio shadow footprints beneath Encoder & Decoder bases
+        const drawShadowPad = (cx, cz, rx, rz, col) => {
+          const pts = [];
+          for (let i = 0; i < 20; i++) {
+            const ang = (i / 20) * Math.PI * 2;
+            const pr = projectPoint({ x: cx + Math.cos(ang) * rx, y: 0.5, z: cz + Math.sin(ang) * rz });
+            if (pr) pts.push(pr);
+          }
+          if (pts.length > 4) {
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            pts.forEach((p, idx) => idx === 0 ? ctx.moveTo(p.sx, p.sy) : ctx.lineTo(p.sx, p.sy));
+            ctx.closePath();
+            ctx.fill();
+          }
+        };
+        drawShadowPad(-235, 0, 155, 118, 'rgba(30, 64, 175, 0.055)');
+        drawShadowPad(235,  0, 155, 118, 'rgba(21, 128, 61, 0.055)');
+        ctx.restore();
+      }
+
+      // Helper: 3D Sinusoidal Positional Encoding Ribbon flowing into (+PE) Junction Sphere
+      function buildPositionalEncoding3D(cx, yPE, sideSign, hitId) {
+        const active = isActiveMod(hitId) || state.hoveredModule === hitId;
+        const startX = cx + sideSign * 175;
+        const endX   = cx + sideSign * 26;
+
+        // PE Emitter Plinth
+        addBox3D(startX, yPE, 0, 44, 24, 62, {
+          fill: active ? '#ccfbf1' : '#f0fdfa',
+          topFill: '#ffffff',
+          stroke: '#0f766e',
+          lineWidth: active ? 2.1 : 1.3,
+          hitId,
+          highlight: active,
+          highlightColor: '#0f766e'
+        });
+
+        // Two intertwining 3D harmonic waves (sin high-freq & cos low-freq)
+        const waveN = 26;
+        const ptsSin = [];
+        const ptsCos = [];
+        for (let i = 0; i <= waveN; i++) {
+          const u = i / waveN;
+          const x = lerp(startX - sideSign * 20, endX, u);
+          const amp = Math.sin(u * Math.PI) * 14;
+          const phase = u * Math.PI * 4.5 - state.time * 2.2;
+          ptsSin.push({ x, y: yPE + Math.sin(phase) * amp, z: -14 + Math.cos(phase) * 7 });
+          ptsCos.push({ x, y: yPE + Math.cos(phase * 0.55) * (amp * 0.85), z: 14 + Math.sin(phase * 0.55) * 7 });
+        }
+        for (let i = 0; i < waveN; i++) {
+          addLine3D(ptsSin[i], ptsSin[i + 1], '#0f766e', active ? 3.2 : 2.2, null, 0.92);
+          addLine3D(ptsCos[i], ptsCos[i + 1], '#1e40af', active ? 2.6 : 1.8, null, 0.72);
+        }
+
+        // Animated PE harmonic bead
+        if (isFlowing(hitId)) {
+          const u = (state.time * 0.55) % 1;
+          const x = lerp(startX - sideSign * 20, endX, u);
+          const phase = u * Math.PI * 4.5 - state.time * 2.2;
+          const amp = Math.sin(u * Math.PI) * 14;
+          addSphere3D({ x, y: yPE + Math.sin(phase) * amp, z: -14 }, 5.2, '#0f766e', '#ffffff');
+        }
+
+        // Central 3D (+) Addition Junction Sphere where Embedding + PE combine
+        addSphere3D({ x: cx, y: yPE, z: 0 }, active ? 15 : 13, '#0f766e', '#ffffff', '+', hitId);
+
+        if (state.showLabels) {
+          addLabel3D({ x: startX, y: yPE + 26, z: 0 }, '位置编码 +PE (sin/cos)', '#f0fdfa', '#0f766e', 10.5, true, hitId);
+        }
+      }
+
+      // Helper: 3D Multi-Head Attention Block with Z-Depth Parallel Head Slabs
+      function buildMultiHeadBlock3D(cx, yBase, cfg) {
+        const {
+          hitId,
+          isDetailed,
+          isMasked = false,
+          isCross = false,
+          accent = '#1e40af',
+          softFill = '#eff6ff',
+          slabW = 166,
+          headCount = 4
+        } = cfg;
+
+        const active = isActiveMod(hitId) || state.hoveredModule === hitId;
+        const spread = (isDetailed ? 1.0 : 0.75) * (36 + state.headSpread * 64);
+
+        // Bottom Q/K/V Splitter Plate
+        addBox3D(cx, yBase, 0, slabW, 10, spread + 24, {
+          fill: active ? softFill : '#f8f6f2',
+          topFill: '#ffffff',
+          stroke: active ? accent : 'rgba(24,24,27,0.18)',
+          lineWidth: active ? 1.8 : 1.0,
+          hitId,
+          highlight: active,
+          highlightColor: accent
+        });
+
+        // Parallel 3D Head Slabs arrayed along Z-axis
+        const headH = isDetailed ? 32 : 20;
+        const headD = isDetailed ? 14 : 11;
+        const headY = yBase + 8 + headH * 0.5;
+        const headShades = isMasked
+          ? ['#fee2e2', '#fecaca', '#fca5a5', '#f87171']
+          : isCross
+          ? ['#ede9fe', '#ddd6fe', '#c4b5fd', '#a78bfa']
+          : ['#dbeafe', '#bfdbfe', '#93c5fd', '#60a5fa'];
+
+        for (let h = 0; h < headCount; h++) {
+          const frac = headCount > 1 ? (h / (headCount - 1) - 0.5) : 0;
+          const hz = frac * spread;
+          addBox3D(cx, headY, hz, slabW - 14, headH, headD, {
+            fill: headShades[h % headShades.length],
+            topFill: active ? '#ffffff' : headShades[h % headShades.length],
+            stroke: accent,
+            lineWidth: active ? 1.8 : 1.05,
+            alpha: isDetailed ? 0.96 : 0.85,
+            hitId,
+            highlight: active,
+            highlightColor: accent
+          });
+
+          // Inside detailed Encoder Self-Attention: 3D Attention Weight Arcs across tokens!
+          if (isDetailed && !isCross && state.showBeams && h === headCount - 1) {
+            const tokXs = [cx - 46, cx, cx + 46];
+            const arcY = headY + headH * 0.52;
+            const arcZ = hz + headD * 0.5 + 3;
+            const pairs = isMasked
+              ? [[1, 0, 0.55], [2, 1, 0.72], [2, 0, 0.35]] // Causal: only looking backward
+              : [[0, 1, 0.65], [1, 2, 0.88], [0, 2, 0.42]];
+            for (const [i, j, wt] of pairs) {
+              const p0 = { x: tokXs[i], y: arcY, z: arcZ };
+              const p3 = { x: tokXs[j], y: arcY, z: arcZ };
+              const lift = 14 + Math.abs(i - j) * 10;
+              addConduitBezier3D(
+                p0,
+                { x: tokXs[i], y: arcY + lift, z: arcZ + 8 },
+                { x: tokXs[j], y: arcY + lift, z: arcZ + 8 },
+                p3,
+                {
+                  color: accent,
+                  width: 1.8 + wt * 2.4,
+                  alpha: 0.75,
+                  segments: 12,
+                  pulseCount: isFlowing(hitId) ? 1 : 0,
+                  pulseSpeed: 0.65,
+                  pulseRadius: 3.6
+                }
+              );
+            }
+          }
+        }
+
+        // For Masked Multi-Head Attention: Prominent 3D Crimson Upper-Triangular Causal Mask Shield (-∞)
+        if (isMasked && isDetailed) {
+          const sx = cx + 22;
+          const sy = headY;
+          const sz = spread * 0.5 + 16;
+          addBox3D(sx, sy, sz, 48, headH + 4, 8, {
+            fill: '#dc2626',
+            topFill: '#ef4444',
+            stroke: '#991b1b',
+            lineWidth: 1.6,
+            alpha: 0.86,
+            hitId,
+            depthBias: -6
+          });
+          if (state.showLabels) {
+            addLabel3D({ x: sx + 74, y: sy + 22, z: sz + 16 }, '掩码 -∞ 屏障', '#fef2f2', '#b91c1c', 10, true, hitId);
+          }
+        }
+
+        // Top Concat · W^O Fusion Plate
+        const topY = headY + headH * 0.5 + 8;
+        addBox3D(cx, topY, 0, slabW, 10, spread + 20, {
+          fill: active ? softFill : '#ffffff',
+          topFill: '#ffffff',
+          stroke: active ? accent : 'rgba(24,24,27,0.20)',
+          lineWidth: active ? 1.8 : 1.0,
+          hitId,
+          highlight: active,
+          highlightColor: accent
+        });
+
+        return topY + 5;
+      }
+
+      // Helper: 3D Position-wise FFN (d_model -> 4× d_ff ReLU Expansion -> d_model)
+      function buildFFNBlock3D(cx, yBase, hitId, isDetailed) {
+        const active = isActiveMod(hitId) || state.hoveredModule === hitId;
+        const accent = '#c2410c';
+        const baseW = 154;
+        const expW  = isDetailed ? 214 : 186; // Visually unmistakable 4× width expansion!
+        const baseD = 66;
+        const expD  = isDetailed ? 92 : 76;
+
+        // Lower W1 Projection Plate
+        addBox3D(cx, yBase, 0, baseW, 9, baseD, {
+          fill: active ? '#ffedd5' : '#faf6f0',
+          topFill: '#ffffff',
+          stroke: active ? accent : 'rgba(194,65,12,0.35)',
+          lineWidth: active ? 1.8 : 1.0,
+          hitId,
+          highlight: active,
+          highlightColor: accent
+        });
+
+        // Middle 4× Expanded d_ff Slab + Individual 3D ReLU Neuron Cubes
+        const midH = isDetailed ? 22 : 14;
+        const midY = yBase + 6 + midH * 0.5;
+        addBox3D(cx, midY, 0, expW, midH, expD, {
+          fill: active ? '#fed7aa' : '#ffedd5',
+          topFill: '#fff7ed',
+          stroke: accent,
+          lineWidth: active ? 2.0 : 1.2,
+          hitId,
+          highlight: active,
+          highlightColor: accent
+        });
+
+        if (isDetailed) {
+          // 6×2 miniature 3D ReLU neuron columns embedded on top of the expanded slab
+          const activations = [0.95, 0.0, 0.72, 0.0, 1.0, 0.45, 0.0, 0.85, 0.62, 0.0, 0.90, 0.35];
+          for (let r = 0; r < 2; r++) {
+            for (let c = 0; c < 6; c++) {
+              const val = activations[r * 6 + c];
+              const nx = cx - 78 + c * 31.2;
+              const nz = (r === 0 ? -22 : 22);
+              const nh = val > 0 ? 6 + val * 12 : 2.5;
+              addBox3D(nx, midY + midH * 0.5 + nh * 0.5, nz, 18, nh, 18, {
+                fill: val > 0 ? '#ea580c' : '#d6d3d1',
+                topFill: val > 0 ? '#fb923c' : '#e7e5e4',
+                stroke: val > 0 ? '#9a3412' : '#a8a29e',
+                lineWidth: 0.9,
+                hitId
+              });
+            }
+          }
+        }
+
+        // Upper W2 Compression Plate
+        const topY = midY + midH * 0.5 + (isDetailed ? 19 : 9);
+        addBox3D(cx, topY, 0, baseW, 9, baseD, {
+          fill: active ? '#ffedd5' : '#ffffff',
+          topFill: '#ffffff',
+          stroke: active ? accent : 'rgba(194,65,12,0.35)',
+          lineWidth: active ? 1.8 : 1.0,
+          hitId,
+          highlight: active,
+          highlightColor: accent
+        });
+
+        return topY + 5;
+      }
+
+      // Helper: 3D Add & Norm Plate + Exterior Arching Residual Bypass Highway
+      function buildAddNormAndResidual3D(cx, yFrom, yAddNorm, sideSign, hitId, isDetailed) {
+        const active = isActiveMod(hitId) || state.hoveredModule === hitId;
+        const accent = '#b45309';
+
+        // Add & Norm Ceramic Slab
+        addBox3D(cx, yAddNorm, 0, 168, 15, 76, {
+          fill: active ? '#fef3c7' : '#fffbeb',
+          topFill: '#ffffff',
+          stroke: accent,
+          lineWidth: active ? 2.1 : 1.25,
+          hitId,
+          highlight: active,
+          highlightColor: accent
+        });
+
+        // Prominent 3D (+) Add Junction Ring on outer flank of the Add & Norm slab
+        const jx = cx + sideSign * 92;
+        addSphere3D({ x: jx, y: yAddNorm, z: 0 }, active ? 12.5 : 10.5, accent, '#ffffff', '+', hitId);
+
+        // 3D Arching Residual Bypass Pipe (+x) curving cleanly outside the tower
+        if (state.showResidual) {
+          const outX = cx + sideSign * (isDetailed ? 142 : 126);
+          const pStart = { x: cx + sideSign * 26, y: yFrom, z: 0 };
+          const pOut1  = { x: outX, y: yFrom + 4, z: 10 };
+          const pOut2  = { x: outX, y: yAddNorm - 4, z: 10 };
+          const pEnd   = { x: jx + sideSign * 10, y: yAddNorm, z: 0 };
+
+          addConduitBezier3D(pStart, pOut1, pOut2, pEnd, {
+            color: accent,
+            width: active ? 4.4 : 3.0,
+            alpha: active ? 0.98 : 0.80,
+            segments: 20,
+            halo: active,
+            arrow: true,
+            pulseCount: isFlowing(hitId) ? (active ? 3 : 1) : 0,
+            pulseSpeed: 0.52,
+            pulseRadius: active ? 5.6 : 4.2
+          });
+        }
+
+        return yAddNorm + 8;
+      }
+
+      // Build the Entire Dual-Tower 3D Scene for the Current Frame
+      let moduleAnchors = {};
+      function buildScene3D() {
+        drawList = [];
+        hitPolys = [];
+        labelList = [];
+        moduleAnchors = {};
+
+        const encX = -235;
+        const decX =  235;
+        const N = state.numLayers;
+        const focusL = Math.min(state.focusLayer, N - 1);
+        const layerGap = 24 + state.explode * 62;
+
+        // ---------------------------------------------------------------------
+        // A. ENCODER TOWER BASE: Input Tokens -> Embedding (×√d) -> +PE
+        // ---------------------------------------------------------------------
+        const encBaseY = 26;
+        const embActive = isActiveMod('enc_emb') || state.hoveredModule === 'enc_emb';
+        // Base Plinth
+        addBox3D(encX, encBaseY, 0, 198, 20, 94, {
+          fill: embActive ? '#dbeafe' : '#ffffff',
+          topFill: '#ffffff',
+          stroke: '#1e40af',
+          lineWidth: embActive ? 2.2 : 1.3,
+          hitId: 'enc_emb',
+          highlight: embActive,
+          highlightColor: '#1e40af'
+        });
+
+        // 3 Chinese Token Pedestals + 4-dim Embedding Vector Pillars
+        const srcTokens = [
+          { txt: '我',   vals: [0.30, 0.15, 0.25, 0.40] },
+          { txt: '喜欢', vals: [0.20, 0.50, -0.10, 0.80] },
+          { txt: '猫',   vals: [0.60, 0.35, 0.18, 0.72] }
+        ];
+        srcTokens.forEach((tk, ti) => {
+          const tx = encX - 60 + ti * 60;
+          addBox3D(tx, encBaseY + 15, 16, 46, 10, 36, {
+            fill: '#eff6ff',
+            topFill: '#ffffff',
+            stroke: '#1e40af',
+            lineWidth: 1.1,
+            hitId: 'enc_emb'
+          });
+          // 4-dim vector bars behind each token
+          tk.vals.forEach((v, vi) => {
+            const barH = 10 + Math.abs(v) * 28;
+            addBox3D(tx - 15 + vi * 10, encBaseY + 12 + barH * 0.5, -18, 7, barH, 10, {
+              fill: v >= 0 ? '#2563eb' : '#dc2626',
+              topFill: v >= 0 ? '#60a5fa' : '#f87171',
+              stroke: v >= 0 ? '#1e40af' : '#991b1b',
+              lineWidth: 0.7,
+              hitId: 'enc_emb'
+            });
+          });
+          if (state.showLabels) {
+            addLabel3D({ x: tx, y: encBaseY + 28, z: 34 }, tk.txt, '#eff6ff', '#1e40af', 11.5, true, 'enc_emb');
+          }
+        });
+
+        // Pipe from Embedding to PE (+)
+        const encPeY = encBaseY + 86;
+        moduleAnchors.enc_emb = { x: encX, y: encBaseY + 26, z: 10 };
+        moduleAnchors.enc_pe  = { x: encX - 35, y: encPeY, z: 10 };
+        addPipePath3D([{ x: encX, y: encBaseY + 20, z: 0 }, { x: encX, y: encPeY - 13, z: 0 }], {
+          color: '#1e40af', width: 3.4, arrow: true,
+          pulseCount: isFlowing('enc_emb') ? 2 : 0, pulseSpeed: 0.7, pulseRadius: 4.6
+        });
+        buildPositionalEncoding3D(encX, encPeY, -1, 'enc_pe');
+
+        // ---------------------------------------------------------------------
+        // B. ENCODER STACK (N × Layers)
+        // ---------------------------------------------------------------------
+        let encCursorY = encPeY + 38;
+        addPipePath3D([{ x: encX, y: encPeY + 13, z: 0 }, { x: encX, y: encCursorY - 6, z: 0 }], {
+          color: '#0f766e', width: 3.4, arrow: true,
+          pulseCount: isFlowing('enc_pe') ? 2 : 0, pulseSpeed: 0.7, pulseRadius: 4.6
+        });
+
+        for (let l = 0; l < N; l++) {
+          const isDet = (l === focusL);
+          const yLayerStart = encCursorY;
+          const yInTap = yLayerStart - 12;
+
+          // Sub-layer 1: Multi-Head Self-Attention
+          const mhaTop = buildMultiHeadBlock3D(encX, yLayerStart, {
+            hitId: 'enc_mha',
+            isDetailed: isDet,
+            accent: '#1e40af',
+            softFill: '#eff6ff',
+            headCount: isDet ? 4 : 3
+          });
+
+          // Connector MHA -> Add & Norm 1
+          const an1Y = mhaTop + (isDet ? 24 : 16);
+          addPipePath3D([{ x: encX, y: mhaTop, z: 0 }, { x: encX, y: an1Y - 8, z: 0 }], {
+            color: '#1e40af', width: 3.0, arrow: true,
+            pulseCount: isFlowing('enc_mha') && isDet ? 1 : 0, pulseSpeed: 0.8, pulseRadius: 4.2
+          });
+
+          // Add & Norm 1 + Residual Highway 1
+          const an1Top = buildAddNormAndResidual3D(encX, yInTap, an1Y, -1, 'enc_an1', isDet);
+
+          // Connector Add&Norm 1 -> FFN
+          const ffnBase = an1Top + (isDet ? 24 : 16);
+          addPipePath3D([{ x: encX, y: an1Top, z: 0 }, { x: encX, y: ffnBase - 5, z: 0 }], {
+            color: '#b45309', width: 3.0, arrow: true,
+            pulseCount: isFlowing('enc_an1') && isDet ? 1 : 0, pulseSpeed: 0.8, pulseRadius: 4.2
+          });
+
+          // Sub-layer 2: FFN (4× Expansion)
+          const ffnTop = buildFFNBlock3D(encX, ffnBase, 'enc_ffn', isDet);
+
+          // Connector FFN -> Add & Norm 2
+          const an2Y = ffnTop + (isDet ? 22 : 16);
+          addPipePath3D([{ x: encX, y: ffnTop, z: 0 }, { x: encX, y: an2Y - 8, z: 0 }], {
+            color: '#c2410c', width: 3.0, arrow: true,
+            pulseCount: isFlowing('enc_ffn') && isDet ? 1 : 0, pulseSpeed: 0.8, pulseRadius: 4.2
+          });
+
+          // Add & Norm 2 + Residual Highway 2
+          const an2Top = buildAddNormAndResidual3D(encX, an1Top + 4, an2Y, -1, 'enc_an2', isDet);
+
+          if (isDet) {
+            moduleAnchors.enc_mha = { x: encX, y: (yLayerStart + mhaTop) * 0.5, z: 0 };
+            moduleAnchors.enc_an1 = { x: encX - 45, y: an1Y, z: 0 };
+            moduleAnchors.enc_ffn = { x: encX, y: (ffnBase + ffnTop) * 0.5, z: 0 };
+            moduleAnchors.enc_an2 = { x: encX, y: an2Y, z: 0 };
+          }
+
+          // Translucent Architectural Layer Glass Enclosure
+          if (state.showEnclosure) {
+            const boxH = (an2Top + 10) - (yLayerStart - 16);
+            const boxCy = (yLayerStart - 16) + boxH * 0.5;
+            addGlassEnclosure3D(
+              encX, boxCy, 0,
+              isDet ? 246 : 226,
+              boxH,
+              isDet ? 136 : 108,
+              isDet ? '#3b82f6' : '#94a3b8',
+              isDet ? 'rgba(30, 64, 175, 0.58)' : 'rgba(100, 116, 139, 0.34)',
+              `Encoder Layer ${l + 1}${isDet ? ' ★' : ''}`
+            );
+          }
+
+          // Helpful micro labels on the focused layer
+          if (isDet && state.showLabels) {
+            addLabel3D({ x: encX, y: yLayerStart + 28, z: 68 }, '多头自注意力 (MHA)', '#eff6ff', '#1e40af', 10.5, true, 'enc_mha');
+            addLabel3D({ x: encX, y: ffnBase + 22, z: 54 }, '前馈 FFN (4× ReLU)', '#fff7ed', '#c2410c', 10.5, true, 'enc_ffn');
+            addLabel3D({ x: encX - 152, y: (yInTap + an1Y) * 0.5, z: 14 }, '残差 +x', '#fffbeb', '#b45309', 10, true, 'enc_an1');
+          }
+
+          encCursorY = an2Top + layerGap;
+          if (l < N - 1) {
+            addPipePath3D([{ x: encX, y: an2Top, z: 0 }, { x: encX, y: encCursorY - 6, z: 0 }], {
+              color: '#15803d', width: 3.2, arrow: true,
+              pulseCount: isFlowing('enc_an2') ? 1 : 0, pulseSpeed: 0.75, pulseRadius: 4.5
+            });
+          }
+        }
+
+        // Encoder Top Memory Cap (H_enc -> K_enc, V_enc)
+        const encTopCapY = encCursorY - layerGap + 28;
+        const bridgeActive = isActiveMod('bridge') || state.hoveredModule === 'bridge';
+        addPipePath3D([{ x: encX, y: encCursorY - layerGap, z: 0 }, { x: encX, y: encTopCapY - 12, z: 0 }], {
+          color: '#5b4b8a', width: 3.4, arrow: true,
+          pulseCount: isFlowing('bridge') ? 1 : 0, pulseSpeed: 0.7, pulseRadius: 4.6
+        });
+        addBox3D(encX, encTopCapY, 0, 184, 22, 84, {
+          fill: bridgeActive ? '#ede9fe' : '#f5f3ff',
+          topFill: '#ffffff',
+          stroke: '#5b4b8a',
+          lineWidth: bridgeActive ? 2.4 : 1.5,
+          hitId: 'bridge',
+          highlight: bridgeActive,
+          highlightColor: '#5b4b8a'
+        });
+        if (state.showLabels) {
+          addLabel3D({ x: encX, y: encTopCapY + 28, z: 0 }, 'Encoder 记忆库 H_enc → K_enc, V_enc', '#f5f3ff', '#5b4b8a', 11.5, true, 'bridge');
+        }
+
+        // ---------------------------------------------------------------------
+        // C. DECODER TOWER BASE: Shifted Right Tokens -> Embedding -> +PE
+        // ---------------------------------------------------------------------
+        const arData = AR_STEPS[state.arStep];
+        const decBaseY = 26;
+        const decEmbActive = isActiveMod('dec_emb') || state.hoveredModule === 'dec_emb';
+
+        addBox3D(decX, decBaseY, 0, 206, 20, 94, {
+          fill: decEmbActive ? '#dcfce7' : '#ffffff',
+          topFill: '#ffffff',
+          stroke: '#15803d',
+          lineWidth: decEmbActive ? 2.2 : 1.3,
+          hitId: 'dec_emb',
+          highlight: decEmbActive,
+          highlightColor: '#15803d'
+        });
+
+        const decToks = arData.inputTokens;
+        decToks.forEach((tk, ti) => {
+          const span = Math.min(148, (decToks.length - 1) * 50);
+          const tx = decX - span * 0.5 + (decToks.length > 1 ? (ti / (decToks.length - 1)) * span : 0);
+          addBox3D(tx, decBaseY + 15, 16, 40, 10, 34, {
+            fill: '#f0fdf4',
+            topFill: '#ffffff',
+            stroke: '#15803d',
+            lineWidth: 1.1,
+            hitId: 'dec_emb'
+          });
+          for (let vi = 0; vi < 4; vi++) {
+            const barH = 12 + ((ti * 7 + vi * 5) % 9) * 2.5;
+            addBox3D(tx - 12 + vi * 8, decBaseY + 12 + barH * 0.5, -18, 6, barH, 9, {
+              fill: '#16a34a',
+              topFill: '#4ade80',
+              stroke: '#15803d',
+              lineWidth: 0.7,
+              hitId: 'dec_emb'
+            });
+          }
+          if (state.showLabels) {
+            addLabel3D({ x: tx, y: decBaseY + 28, z: 34 }, tk, '#f0fdf4', '#15803d', 11, true, 'dec_emb');
+          }
+        });
+
+        const decPeY = decBaseY + 86;
+        addPipePath3D([{ x: decX, y: decBaseY + 20, z: 0 }, { x: decX, y: decPeY - 13, z: 0 }], {
+          color: '#15803d', width: 3.4, arrow: true,
+          pulseCount: isFlowing('dec_emb') ? 2 : 0, pulseSpeed: 0.7, pulseRadius: 4.6
+        });
+        buildPositionalEncoding3D(decX, decPeY, +1, 'dec_emb');
+
+        // ---------------------------------------------------------------------
+        // D. DECODER STACK (N × Layers — 3 Sub-layers Each!)
+        // ---------------------------------------------------------------------
+        let decCursorY = decPeY + 38;
+        addPipePath3D([{ x: decX, y: decPeY + 13, z: 0 }, { x: decX, y: decCursorY - 6, z: 0 }], {
+          color: '#0f766e', width: 3.4, arrow: true,
+          pulseCount: isFlowing('dec_emb') ? 2 : 0, pulseSpeed: 0.7, pulseRadius: 4.6
+        });
+
+        const crossAttnTargetsY = [];
+
+        for (let l = 0; l < N; l++) {
+          const isDet = (l === focusL);
+          const yLayerStart = decCursorY;
+          const yInTap = yLayerStart - 12;
+
+          // Sub-layer 1: Masked Multi-Head Self-Attention
+          const maskTop = buildMultiHeadBlock3D(decX, yLayerStart, {
+            hitId: 'dec_mask',
+            isDetailed: isDet,
+            isMasked: true,
+            accent: '#b91c1c',
+            softFill: '#fef2f2',
+            headCount: isDet ? 4 : 3
+          });
+
+          // Add & Norm 1 (+X Residual)
+          const dan1Y = maskTop + (isDet ? 20 : 14);
+          addPipePath3D([{ x: decX, y: maskTop, z: 0 }, { x: decX, y: dan1Y - 8, z: 0 }], {
+            color: '#b91c1c', width: 2.9, arrow: true,
+            pulseCount: isFlowing('dec_mask') && isDet ? 1 : 0, pulseSpeed: 0.8, pulseRadius: 4.0
+          });
+          const dan1Top = buildAddNormAndResidual3D(decX, yInTap, dan1Y, +1, 'dec_an1', isDet);
+
+          // Sub-layer 2: Multi-Head Cross-Attention (Q from Decoder, K/V from Encoder Bridge!)
+          const crossBase = dan1Top + (isDet ? 20 : 14);
+          addPipePath3D([{ x: decX, y: dan1Top, z: 0 }, { x: decX, y: crossBase - 5, z: 0 }], {
+            color: '#b45309', width: 2.9, arrow: true,
+            pulseCount: isFlowing('dec_an1') && isDet ? 1 : 0, pulseSpeed: 0.8, pulseRadius: 4.0
+          });
+
+          const crossTop = buildMultiHeadBlock3D(decX, crossBase, {
+            hitId: 'dec_cross',
+            isDetailed: isDet,
+            isCross: true,
+            accent: '#5b4b8a',
+            softFill: '#f5f3ff',
+            headCount: isDet ? 4 : 3
+          });
+          crossAttnTargetsY.push({ y: (crossBase + crossTop) * 0.5, isDet });
+
+          // Add & Norm 2 (+X Residual)
+          const dan2Y = crossTop + (isDet ? 20 : 14);
+          addPipePath3D([{ x: decX, y: crossTop, z: 0 }, { x: decX, y: dan2Y - 8, z: 0 }], {
+            color: '#5b4b8a', width: 2.9, arrow: true,
+            pulseCount: isFlowing('dec_cross') && isDet ? 1 : 0, pulseSpeed: 0.8, pulseRadius: 4.0
+          });
+          const dan2Top = buildAddNormAndResidual3D(decX, dan1Top + 3, dan2Y, +1, 'dec_cross', isDet);
+
+          // Sub-layer 3: Decoder FFN (4× Expansion)
+          const dffnBase = dan2Top + (isDet ? 20 : 14);
+          addPipePath3D([{ x: decX, y: dan2Top, z: 0 }, { x: decX, y: dffnBase - 5, z: 0 }], {
+            color: '#b45309', width: 2.9, arrow: true,
+            pulseCount: isFlowing('dec_ffn') && isDet ? 1 : 0, pulseSpeed: 0.8, pulseRadius: 4.0
+          });
+          const dffnTop = buildFFNBlock3D(decX, dffnBase, 'dec_ffn', isDet);
+
+          // Add & Norm 3 (+X Residual)
+          const dan3Y = dffnTop + (isDet ? 20 : 14);
+          addPipePath3D([{ x: decX, y: dffnTop, z: 0 }, { x: decX, y: dan3Y - 8, z: 0 }], {
+            color: '#c2410c', width: 2.9, arrow: true,
+            pulseCount: isFlowing('dec_ffn') && isDet ? 1 : 0, pulseSpeed: 0.8, pulseRadius: 4.0
+          });
+          const dan3Top = buildAddNormAndResidual3D(decX, dan2Top + 3, dan3Y, +1, 'dec_ffn', isDet);
+
+          if (isDet) {
+            moduleAnchors.dec_mask  = { x: decX, y: (yLayerStart + maskTop) * 0.5, z: 0 };
+            moduleAnchors.dec_an1   = { x: decX + 45, y: dan1Y, z: 0 };
+            moduleAnchors.dec_cross = { x: decX - 75, y: (crossBase + crossTop) * 0.5, z: 0 };
+            moduleAnchors.dec_ffn   = { x: decX, y: (dffnBase + dffnTop) * 0.5, z: 0 };
+          }
+
+          // Translucent Decoder Layer Enclosure
+          if (state.showEnclosure) {
+            const boxH = (dan3Top + 10) - (yLayerStart - 16);
+            const boxCy = (yLayerStart - 16) + boxH * 0.5;
+            addGlassEnclosure3D(
+              decX, boxCy, 0,
+              isDet ? 246 : 226,
+              boxH,
+              isDet ? 136 : 108,
+              isDet ? '#16a34a' : '#94a3b8',
+              isDet ? 'rgba(21, 128, 61, 0.56)' : 'rgba(100, 116, 139, 0.34)',
+              `Decoder Layer ${l + 1}${isDet ? ' ★' : ''}`
+            );
+          }
+
+          if (isDet && state.showLabels) {
+            addLabel3D({ x: decX, y: yLayerStart + 26, z: 68 }, '掩码自注意力 (Masked)', '#fef2f2', '#b91c1c', 10.5, true, 'dec_mask');
+            addLabel3D({ x: decX, y: crossBase + 26, z: 68 }, '跨塔交叉注意力 (Cross-Attn)', '#f5f3ff', '#5b4b8a', 10.5, true, 'dec_cross');
+            addLabel3D({ x: decX, y: dffnBase + 22, z: 54 }, '解码 FFN (4× ReLU)', '#fff7ed', '#c2410c', 10.5, true, 'dec_ffn');
+          }
+
+          decCursorY = dan3Top + layerGap;
+          if (l < N - 1) {
+            addPipePath3D([{ x: decX, y: dan3Top, z: 0 }, { x: decX, y: decCursorY - 6, z: 0 }], {
+              color: '#15803d', width: 3.2, arrow: true,
+              pulseCount: isFlowing('dec_ffn') ? 1 : 0, pulseSpeed: 0.75, pulseRadius: 4.5
+            });
+          }
+        }
+
+        // ---------------------------------------------------------------------
+        // E. CROSS-TOWER MEMORY BRIDGES (Encoder Top -> EVERY Decoder Layer Cross-Attn!)
+        // ---------------------------------------------------------------------
+        crossAttnTargetsY.forEach((tgt, idx) => {
+          const isEmph = bridgeActive || isActiveMod('dec_cross') || tgt.isDet;
+          const p0K = { x: encX + 92, y: encTopCapY + 4, z: -16 };
+          const p3K = { x: decX - 84, y: tgt.y + 4,      z: -16 };
+          const midX = (p0K.x + p3K.x) * 0.5;
+          const archLift = 38 + idx * 12;
+
+          // K_enc Bridge (Plum)
+          addConduitBezier3D(
+            p0K,
+            { x: midX - 25, y: Math.max(p0K.y, p3K.y) + archLift, z: -26 },
+            { x: midX + 35, y: tgt.y + 20, z: -22 },
+            p3K,
+            {
+              color: '#5b4b8a',
+              width: isEmph ? 3.8 : 2.3,
+              alpha: isEmph ? 0.94 : 0.52,
+              segments: 26,
+              halo: isEmph,
+              arrow: true,
+              pulseCount: (isFlowing('bridge') || isFlowing('dec_cross')) ? (tgt.isDet ? 3 : 1) : 0,
+              pulseSpeed: 0.44,
+              pulseRadius: tgt.isDet ? 5.6 : 4.0,
+              pulsePhaseOffset: idx * 0.25
+            }
+          );
+
+          // V_enc Bridge (Cobalt, slightly offset in +Z for unmistakable twin-bridge 3D depth)
+          const p0V = { x: encX + 92, y: encTopCapY - 4, z: 16 };
+          const p3V = { x: decX - 84, y: tgt.y - 4,      z: 16 };
+          addConduitBezier3D(
+            p0V,
+            { x: midX - 25, y: Math.max(p0V.y, p3V.y) + archLift - 8, z: 26 },
+            { x: midX + 35, y: tgt.y + 10, z: 22 },
+            p3V,
+            {
+              color: '#1e40af',
+              width: isEmph ? 3.4 : 2.0,
+              alpha: isEmph ? 0.88 : 0.46,
+              segments: 26,
+              halo: isEmph,
+              arrow: true,
+              pulseCount: (isFlowing('bridge') || isFlowing('dec_cross')) ? (tgt.isDet ? 2 : 1) : 0,
+              pulseSpeed: 0.44,
+              pulseRadius: tgt.isDet ? 5.2 : 3.8,
+              pulsePhaseOffset: idx * 0.25 + 0.5
+            }
+          );
+
+          // Cross-Attention semantic alignment highlight beam on focused layer
+          if (tgt.isDet && state.showBeams && state.showLabels) {
+            const labelMid = evalCubicBezier3D(
+              p0K,
+              { x: midX - 25, y: Math.max(p0K.y, p3K.y) + archLift, z: -26 },
+              { x: midX + 35, y: tgt.y + 20, z: -22 },
+              p3K,
+              0.46
+            );
+            addLabel3D(
+              { x: labelMid.x, y: labelMid.y + 18, z: 0 },
+              `K_enc, V_enc 跨塔桥 (${arData.predToken})`,
+              '#f5f3ff', '#5b4b8a', 11, true, 'bridge'
+            );
+          }
+        });
+
+        // ---------------------------------------------------------------------
+        // F. OUTPUT HEAD: Linear Projection + 3D Softmax Skyline + Autoregressive Loop
+        // ---------------------------------------------------------------------
+        const outActive = isActiveMod('dec_out') || state.hoveredModule === 'dec_out';
+        const linY = decCursorY - layerGap + 34;
+
+        addPipePath3D([{ x: decX, y: decCursorY - layerGap, z: 0 }, { x: decX, y: linY - 11, z: 0 }], {
+          color: '#15803d', width: 3.4, arrow: true,
+          pulseCount: isFlowing('dec_out') ? 2 : 0, pulseSpeed: 0.7, pulseRadius: 4.8
+        });
+
+        // Linear Layer Slab
+        addBox3D(decX, linY, 0, 178, 18, 78, {
+          fill: outActive ? '#dcfce7' : '#f0fdf4',
+          topFill: '#ffffff',
+          stroke: '#15803d',
+          lineWidth: outActive ? 2.2 : 1.4,
+          hitId: 'dec_out',
+          highlight: outActive,
+          highlightColor: '#15803d'
+        });
+        if (state.showLabels) {
+          addLabel3D({ x: decX - 116, y: linY, z: 18 }, 'Linear 词表投影', '#f0fdf4', '#15803d', 10.5, true, 'dec_out');
+        }
+
+        // Softmax Base Deck
+        const smY = linY + 42;
+        moduleAnchors.dec_emb  = { x: decX, y: (decBaseY + decPeY) * 0.5, z: 10 };
+        moduleAnchors.bridge   = { x: 0, y: (encTopCapY + (crossAttnTargetsY[focusL] ? crossAttnTargetsY[focusL].y : encTopCapY)) * 0.5, z: 0 };
+        moduleAnchors.dec_out  = { x: decX + 20, y: smY + 22, z: 0 };
+        moduleAnchors._encTopY = encTopCapY + 48;
+        moduleAnchors._decTopY = smY + 128;
+        addPipePath3D([{ x: decX, y: linY + 9, z: 0 }, { x: decX, y: smY - 9, z: 0 }], {
+          color: '#15803d', width: 3.2, arrow: true,
+          pulseCount: isFlowing('dec_out') ? 1 : 0, pulseSpeed: 0.7, pulseRadius: 4.5
+        });
+        addBox3D(decX, smY, 0, 194, 14, 84, {
+          fill: outActive ? '#bbf7d0' : '#dcfce7',
+          topFill: '#ffffff',
+          stroke: '#15803d',
+          lineWidth: outActive ? 2.3 : 1.5,
+          hitId: 'dec_out',
+          highlight: outActive,
+          highlightColor: '#15803d'
+        });
+
+        // 3D Softmax Probability Skyline Bars!
+        arData.probs.forEach((item, idx) => {
+          const bx = decX - 54 + idx * 54;
+          const bh = 16 + item.p * 74;
+          addBox3D(bx, smY + 7 + bh * 0.5, 0, 32, bh, 32, {
+            fill: item.color,
+            topFill: idx === 0 ? '#22c55e' : item.color,
+            stroke: '#ffffff',
+            lineWidth: 1.2,
+            hitId: 'dec_out'
+          });
+          if (state.showLabels) {
+            addLabel3D(
+              { x: bx, y: smY + 14 + bh + 12, z: 0 },
+              `${item.tok} ${(item.p * 100).toFixed(idx === 0 && state.arStep === 3 ? 1 : 0)}%`,
+              idx === 0 ? '#f0fdf4' : '#ffffff',
+              item.color,
+              idx === 0 ? 11.5 : 10,
+              true,
+              'dec_out'
+            );
+          }
+        });
+
+        // Grand 3D Autoregressive Feedback Loop arching down right flank (+X) back to Decoder Base!
+        const loopX = decX + 204;
+        const pLoop0 = { x: decX + 98, y: smY + 8, z: 18 };
+        const pLoop1 = { x: loopX + 26, y: smY + 20, z: 46 };
+        const pLoop2 = { x: loopX + 26, y: decBaseY + 25, z: 46 };
+        const pLoop3 = { x: decX + 106, y: decBaseY + 2, z: 18 };
+
+        addConduitBezier3D(pLoop0, pLoop1, pLoop2, pLoop3, {
+          color: '#15803d',
+          width: outActive ? 4.4 : 3.2,
+          alpha: outActive ? 0.96 : 0.78,
+          segments: 34,
+          dashed: true,
+          halo: outActive,
+          arrow: true,
+          pulseCount: isFlowing('dec_out') ? 4 : 2,
+          pulseSpeed: 0.32,
+          pulseRadius: 5.8
+        });
+
+        if (state.showLabels) {
+          addLabel3D(
+            { x: loopX + 20, y: (smY + decBaseY) * 0.5, z: 42 },
+            `自回归回传 "${arData.predToken}" → 下一步输入`,
+            '#f0fdf4', '#15803d', 11, true, 'dec_out'
+          );
+          addLabel3D({ x: encX, y: 12, z: 74 }, `ENCODER × ${N} · 中文编码塔`, '#18181b', '#ffffff', 11.5, true, 'enc_emb');
+          addLabel3D({ x: decX, y: 12, z: 74 }, `DECODER × ${N} · 英文解码塔`, '#15803d', '#ffffff', 11.5, true, 'dec_emb');
+        }
+      }
+
+      // Render Depth-Sorted 3D Frame + Clean Anti-Aliased Projected Labels
+      function render3D() {
+        ctx.save();
+        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        ctx.clearRect(0, 0, W, H);
+
+        // Warm studio gradient background
+        const bgGrad = ctx.createRadialGradient(W * 0.5, H * 0.36, 60, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+        bgGrad.addColorStop(0, '#fcfbf8');
+        bgGrad.addColorStop(0.65, '#f6f2eb');
+        bgGrad.addColorStop(1, '#ebe4d8');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, W, H);
+
+        updateCameraBasis();
+        drawStudioFloor();
+        buildScene3D();
+
+        // Painter's Algorithm: draw farthest camera Z first
+        drawList.sort((a, b) => b.z - a.z);
+        for (let i = 0; i < drawList.length; i++) {
+          drawList[i].draw();
+        }
+
+        // Front-to-back sort for accurate click/hover ray-hit detection
+        hitPolys.sort((a, b) => a.z - b.z);
+
+        // Crisp 3D-Projected Pill Labels (sorted farthest first, with gentle distance scaling)
+        if (state.showLabels && labelList.length > 0) {
+          labelList.sort((a, b) => b.cz - a.cz);
+          for (const lb of labelList) {
+            ctx.save();
+            ctx.font = `${lb.bold ? 700 : 600} ${lb.fontSize}px ${getSansFont()}`;
+            const tw = ctx.measureText(lb.text).width;
+            const padX = 8, h = lb.fontSize + 9;
+            const x = lb.sx - tw * 0.5 - padX;
+            const y = lb.sy - h * 0.5;
+            const r = h * 0.5;
+
+            ctx.shadowColor = 'rgba(24, 24, 27, 0.10)';
+            ctx.shadowBlur = 8;
+            ctx.shadowOffsetY = 2;
+            ctx.fillStyle = lb.bg;
+            ctx.beginPath();
+            ctx.roundRect(x, y, tw + padX * 2, h, r);
+            ctx.fill();
+
+            ctx.shadowColor = 'transparent';
+            ctx.strokeStyle = lb.bg === '#18181b' || lb.bg === '#15803d' ? 'rgba(255,255,255,0.2)' : 'rgba(24,24,27,0.14)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.fillStyle = lb.color;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(lb.text, lb.sx, lb.sy + 0.5);
+            ctx.restore();
+          }
+        }
+
+        ctx.restore();
+      }
+
+      // =========================================================================
+      // 6. POINT-IN-POLYGON HIT TESTING & ORBIT / PAN / ZOOM INTERACTION
+      // =========================================================================
+      function pointInPoly(px, py, pts) {
+        let inside = false;
+        for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+          const xi = pts[i].x, yi = pts[i].y;
+          const xj = pts[j].x, yj = pts[j].y;
+          const intersect = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-6) + xi);
+          if (intersect) inside = !inside;
+        }
+        return inside;
+      }
+
+      function hitTestAt(sx, sy) {
+        for (let i = 0; i < hitPolys.length; i++) {
+          if (pointInPoly(sx, sy, hitPolys[i].pts)) {
+            return hitPolys[i].id;
+          }
+        }
+        return null;
+      }
+
+      let pointerDown = false;
+      let isPanning = false;
+      let startX = 0, startY = 0, lastX = 0, lastY = 0;
+      let totalDragDist = 0;
+
+      canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+      canvas.addEventListener('pointerdown', e => {
+        pointerDown = true;
+        isPanning = (e.button === 2 || e.shiftKey);
+        startX = lastX = e.clientX;
+        startY = lastY = e.clientY;
+        totalDragDist = 0;
+        canvas.classList.add('grabbing');
+        canvas.setPointerCapture(e.pointerId);
+      });
+
+      canvas.addEventListener('pointermove', e => {
+        if (!pointerDown) {
+          const hit = hitTestAt(e.clientX, e.clientY);
+          state.hoveredModule = hit;
+          canvas.classList.toggle('hovering-node', Boolean(hit));
+          return;
+        }
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        totalDragDist += Math.hypot(dx, dy);
+
+        if (isPanning) {
+          const panScale = cam.goalDist * 0.0012;
+          cam.goalTx -= camRight.x * dx * panScale - camUp.x * dy * panScale;
+          cam.goalTy -= camRight.y * dx * panScale - camUp.y * dy * panScale;
+          cam.goalTz -= camRight.z * dx * panScale - camUp.z * dy * panScale;
+        } else {
+          cam.goalYaw -= dx * 0.0068;
+          cam.goalPitch = Math.max(-0.22, Math.min(1.28, cam.goalPitch + dy * 0.0058));
+          // Manual orbit stops autoRotate cleanly
+          if (state.autoRotate && totalDragDist > 6) {
+            state.autoRotate = false;
+            document.getElementById('chk-autorotate').checked = false;
+          }
+        }
+      });
+
+      canvas.addEventListener('pointerup', e => {
+        if (!pointerDown) return;
+        pointerDown = false;
+        canvas.classList.remove('grabbing');
+        if (totalDragDist < 6) {
+          const hit = hitTestAt(e.clientX, e.clientY);
+          if (hit) {
+            selectModuleById(hit, true);
+          }
+        }
+      });
+
+      canvas.addEventListener('wheel', e => {
+        e.preventDefault();
+        const factor = e.deltaY > 0 ? 1.09 : 0.91;
+        cam.goalDist = Math.max(420, Math.min(3400, cam.goalDist * factor));
+      }, { passive: false });
+
+      // =========================================================================
+      // 7. UI SYNC, INSPECTOR UPDATES & GUIDED STAGE NAVIGATION
+      // =========================================================================
+      function setCameraGoal(c, anchorKey = null) {
+        const decTopY = moduleAnchors._decTopY || 980;
+        const encTopY = moduleAnchors._encTopY || 720;
+
+        cam.goalYaw = c.yaw;
+        cam.goalPitch = c.pitch;
+
+        if (anchorKey === 'overview') {
+          cam.goalTx = 0;
+          cam.goalTy = decTopY * 0.49;
+          cam.goalTz = 0;
+          cam.goalDist = Math.max(1380, decTopY * 1.54);
+        } else if (anchorKey === 'encoder') {
+          cam.goalTx = -235;
+          cam.goalTy = encTopY * 0.50;
+          cam.goalTz = 0;
+          cam.goalDist = Math.max(920, encTopY * 1.38);
+        } else if (anchorKey === 'decoder') {
+          cam.goalTx = 235;
+          cam.goalTy = decTopY * 0.50;
+          cam.goalTz = 0;
+          cam.goalDist = Math.max(1060, decTopY * 1.40);
+        } else if (anchorKey && moduleAnchors[anchorKey]) {
+          const a = moduleAnchors[anchorKey];
+          cam.goalTx = a.x;
+          cam.goalTy = a.y;
+          cam.goalTz = a.z;
+          cam.goalDist = c.dist;
+        } else {
+          cam.goalTx = c.tx;
+          cam.goalTy = c.ty;
+          cam.goalTz = c.tz;
+          cam.goalDist = c.dist;
+        }
+      }
+
+      function updateInspector(modId) {
+        const info = MODULE_INFO[modId] || MODULE_INFO.overview;
+        const ar = AR_STEPS[state.arStep];
+
+        const tag = document.getElementById('insp-tower-tag');
+        tag.textContent = info.tower;
+        tag.style.background = info.towerBg;
+        tag.style.color = info.towerColor;
+
+        document.getElementById('insp-sec-tag').textContent = info.sec;
+        document.getElementById('insp-title').textContent = info.title;
+        document.getElementById('insp-sub').textContent = info.sub;
+
+        const fbox = document.getElementById('insp-formula');
+        fbox.textContent = info.formula;
+        fbox.style.borderLeftColor = info.towerColor;
+
+        document.getElementById('insp-toy-dim').textContent = info.toyDim;
+        document.getElementById('insp-paper-dim').textContent = info.paperDim;
+        document.getElementById('insp-detail').innerHTML = info.detail;
+
+        // Dynamic live calculation for Decoder / Cross-Attn steps based on arStep
+        let calcStep = info.calcStep;
+        let calcOut = info.calcOut;
+        if (modId === 'dec_emb') {
+          calcStep = `时间步 t=${state.arStep} 右移输入：[${ar.inputTokens.join(', ')}]`;
+          calcOut = `↳ 查词表 × √4(2.0) + PE → 目标预测词："${ar.predToken}"`;
+        } else if (modId === 'dec_cross' || modId === 'bridge') {
+          calcStep = ar.alignDesc;
+          calcOut = `↳ 顶层预测概率：${ar.probs.map(p => `${p.tok} ${(p.p*100).toFixed(0)}%`).join(' | ')}`;
+        } else if (modId === 'dec_out') {
+          calcStep = `t=${state.arStep} Softmax：${ar.probs.map(p => `${p.tok}=${(p.p*100).toFixed(1)}%`).join(' | ')}`;
+          calcOut = `↳ Argmax 选中 "${ar.predToken}" → 沿右侧 3D 绿道回传解码塔底！`;
+        }
+
+        document.getElementById('insp-calc-step').textContent = calcStep;
+        document.getElementById('insp-calc-out').textContent = calcOut;
+      }
+
+      function setStage(idx, moveCam = true) {
+        const clamped = ((idx % GUIDED_STAGES.length) + GUIDED_STAGES.length) % GUIDED_STAGES.length;
+        state.stageIdx = clamped;
+        const stg = GUIDED_STAGES[clamped];
+        state.selectedModule = stg.id;
+
+        document.getElementById('stage-num').textContent = `${String(clamped).padStart(2, '0')} / ${GUIDED_STAGES.length - 1}`;
+        document.getElementById('stage-name').textContent = stg.label;
+        updateInspector(stg.id);
+
+        if (moveCam && state.autoCam) {
+          setCameraGoal(stg.cam, stg.id);
+        }
+      }
+
+      function selectModuleById(modId, moveCam = false) {
+        state.selectedModule = modId;
+        const idx = GUIDED_STAGES.findIndex(s => s.id === modId);
+        if (idx >= 0) {
+          setStage(idx, moveCam);
+        } else {
+          updateInspector(modId);
+        }
+      }
+
+      function rebuildFocusLayerButtons() {
+        const host = document.getElementById('focus-layer-group');
+        host.innerHTML = '';
+        host.className = 'seg-group' + (state.numLayers === 1 ? ' cols-2' : state.numLayers === 6 ? ' cols-4' : '');
+        if (state.focusLayer >= state.numLayers) state.focusLayer = state.numLayers - 1;
+        document.getElementById('val-focus-layer').textContent = `Layer ${state.focusLayer + 1} / ${state.numLayers}`;
+
+        for (let i = 0; i < state.numLayers; i++) {
+          const btn = document.createElement('button');
+          btn.className = 'seg-btn' + (i === state.focusLayer ? ' active' : '');
+          btn.textContent = `L${i + 1}`;
+          btn.addEventListener('click', () => {
+            state.focusLayer = i;
+            rebuildFocusLayerButtons();
+          });
+          host.appendChild(btn);
+        }
+      }
+
+      function updateARPreview() {
+        const ar = AR_STEPS[state.arStep];
+        document.getElementById('val-ar-step').textContent = `t=${state.arStep}`;
+        const row = document.getElementById('ar-tokens-row');
+        row.innerHTML = '';
+        ar.inputTokens.forEach(t => {
+          const sp = document.createElement('span');
+          sp.className = 'tok-chip';
+          sp.textContent = t;
+          row.appendChild(sp);
+        });
+        const arrow = document.createElement('span');
+        arrow.style.cssText = 'color:#15803d;font-weight:800;margin:0 2px;';
+        arrow.textContent = '→';
+        row.appendChild(arrow);
+        const pred = document.createElement('span');
+        pred.className = 'tok-chip pred';
+        pred.textContent = ar.predToken;
+        row.appendChild(pred);
+
+        document.querySelectorAll('#ar-step-group .seg-btn').forEach(b => {
+          b.classList.toggle('active-sage', Number(b.dataset.ar) === state.arStep);
+        });
+        updateInspector(state.selectedModule);
+      }
+
+      // Wire Controls
+      const PRESET_ANCHOR_MAP = {
+        overview: 'overview',
+        encoder: 'encoder',
+        decoder: 'decoder',
+        mha: 'enc_mha',
+        bridge: 'bridge',
+        residual: 'enc_an1'
+      };
+      document.querySelectorAll('.cam-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.cam;
+          if (!CAM_PRESETS[key]) return;
+          document.querySelectorAll('.cam-btn').forEach(b => b.classList.toggle('active', b === btn));
+          setCameraGoal(CAM_PRESETS[key], PRESET_ANCHOR_MAP[key] || null);
+        });
+      });
+
+      document.querySelectorAll('#layer-count-group .seg-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.numLayers = Number(btn.dataset.layers);
+          state.focusLayer = Math.min(state.numLayers - 1, state.numLayers === 6 ? 2 : Math.floor(state.numLayers / 2));
+          document.querySelectorAll('#layer-count-group .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+          rebuildFocusLayerButtons();
+          buildScene3D();
+          setCameraGoal(CAM_PRESETS.overview, 'overview');
+        });
+      });
+
+      document.getElementById('slider-explode').addEventListener('input', e => {
+        state.explode = Number(e.target.value) / 100;
+        document.getElementById('val-explode').textContent = `${e.target.value}%`;
+      });
+
+      document.getElementById('slider-head-spread').addEventListener('input', e => {
+        state.headSpread = Number(e.target.value) / 100;
+        document.getElementById('val-head-spread').textContent = `${e.target.value}%`;
+      });
+
+      document.querySelectorAll('#ar-step-group .seg-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.arStep = Number(btn.dataset.ar);
+          updateARPreview();
+        });
+      });
+
+      document.getElementById('chk-enclosure').addEventListener('change', e => state.showEnclosure = e.target.checked);
+      document.getElementById('chk-residual').addEventListener('change', e => state.showResidual = e.target.checked);
+      document.getElementById('chk-labels').addEventListener('change', e => state.showLabels = e.target.checked);
+      document.getElementById('chk-beams').addEventListener('change', e => state.showBeams = e.target.checked);
+      document.getElementById('chk-autorotate').addEventListener('change', e => state.autoRotate = e.target.checked);
+
+      // Drawer Collapse / Pure Space Mode
+      const leftPanel = document.getElementById('left-panel');
+      const rightPanel = document.getElementById('right-panel');
+      const btnOpenLeft = document.getElementById('btn-open-left');
+      const btnOpenRight = document.getElementById('btn-open-right');
+
+      function syncDrawerButtons() {
+        btnOpenLeft.classList.toggle('visible', leftPanel.classList.contains('collapsed'));
+        btnOpenRight.classList.toggle('visible', rightPanel.classList.contains('collapsed'));
+      }
+      document.getElementById('btn-close-left').addEventListener('click', () => { leftPanel.classList.add('collapsed'); syncDrawerButtons(); });
+      document.getElementById('btn-close-right').addEventListener('click', () => { rightPanel.classList.add('collapsed'); syncDrawerButtons(); });
+      btnOpenLeft.addEventListener('click', () => { leftPanel.classList.remove('collapsed'); syncDrawerButtons(); });
+      btnOpenRight.addEventListener('click', () => { rightPanel.classList.remove('collapsed'); syncDrawerButtons(); });
+
+      document.getElementById('btn-toggle-panels').addEventListener('click', () => {
+        const bothHidden = leftPanel.classList.contains('collapsed') && rightPanel.classList.contains('collapsed');
+        leftPanel.classList.toggle('collapsed', !bothHidden);
+        rightPanel.classList.toggle('collapsed', !bothHidden);
+        syncDrawerButtons();
+      });
+
+      // Bottom Guided Flow Controls
+      const btnPlay = document.getElementById('btn-flow-play');
+      btnPlay.addEventListener('click', () => {
+        state.flowPlaying = !state.flowPlaying;
+        btnPlay.textContent = state.flowPlaying ? '⏸ 流动中' : '▶ 已暂停';
+      });
+      document.getElementById('btn-stage-prev').addEventListener('click', () => setStage(state.stageIdx - 1, true));
+      document.getElementById('btn-stage-next').addEventListener('click', () => setStage(state.stageIdx + 1, true));
+
+      const btnAutoCam = document.getElementById('btn-auto-cam');
+      btnAutoCam.addEventListener('click', () => {
+        state.autoCam = !state.autoCam;
+        btnAutoCam.classList.toggle('active-blue', state.autoCam);
+        btnAutoCam.textContent = state.autoCam ? '🎥 自动跟拍' : '🎥 自由镜头';
+      });
+
+      document.querySelectorAll('.speed-mini-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.flowSpeed = Number(btn.dataset.spd);
+          document.querySelectorAll('.speed-mini-btn').forEach(b => b.classList.toggle('active', b === btn));
+        });
+      });
+
+      // Keyboard Shortcuts
+      document.addEventListener('keydown', e => {
+        if (e.target.tagName === 'INPUT') return;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          btnPlay.click();
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          setStage(state.stageIdx + 1, true);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          setStage(state.stageIdx - 1, true);
+        }
+      });
+
+      // =========================================================================
+      // 8. ANIMATION LOOP & TESTING HOOKS
+      // =========================================================================
+      let lastTs = performance.now();
+      function animate(now) {
+        const dt = Math.min(0.05, (now - lastTs) / 1000);
+        lastTs = now;
+
+        if (state.flowPlaying) {
+          state.time += dt * state.flowSpeed;
+        }
+        if (state.autoRotate && !pointerDown) {
+          cam.goalYaw += dt * 0.22;
+        }
+
+        // Smooth camera spring interpolation
+        const damp = 1 - Math.exp(-dt * 8.5);
+        cam.yaw   += (cam.goalYaw   - cam.yaw)   * damp;
+        cam.pitch += (cam.goalPitch - cam.pitch) * damp;
+        cam.dist  += (cam.goalDist  - cam.dist)  * damp;
+        cam.tx    += (cam.goalTx    - cam.tx)    * damp;
+        cam.ty    += (cam.goalTy    - cam.ty)    * damp;
+        cam.tz    += (cam.goalTz    - cam.tz)    * damp;
+
+        render3D();
+        requestAnimationFrame(animate);
+      }
+
+      // Expose clean programmatic API for automated verification & snapshots
+      window.Transformer3DAPI = {
+        state,
+        cam,
+        setStage: (i) => {
+          buildScene3D();
+          setStage(i, true);
+          // Snap camera instantly for deterministic snapshots when invoked via API
+          cam.yaw = cam.goalYaw; cam.pitch = cam.goalPitch; cam.dist = cam.goalDist;
+          cam.tx = cam.goalTx; cam.ty = cam.goalTy; cam.tz = cam.goalTz;
+          render3D();
+        },
+        setPreset: (key) => {
+          if (!CAM_PRESETS[key]) return;
+          buildScene3D();
+          setCameraGoal(CAM_PRESETS[key], PRESET_ANCHOR_MAP[key] || null);
+          cam.yaw = cam.goalYaw; cam.pitch = cam.goalPitch; cam.dist = cam.goalDist;
+          cam.tx = cam.goalTx; cam.ty = cam.goalTy; cam.tz = cam.goalTz;
+          render3D();
+        },
+        setLayers: (n) => {
+          state.numLayers = n;
+          state.focusLayer = Math.min(n - 1, n === 6 ? 2 : Math.floor(n / 2));
+          rebuildFocusLayerButtons();
+          buildScene3D();
+          render3D();
+        },
+        setExplode: (v) => {
+          state.explode = v;
+          document.getElementById('slider-explode').value = Math.round(v * 100);
+          document.getElementById('val-explode').textContent = `${Math.round(v * 100)}%`;
+          buildScene3D();
+          render3D();
+        },
+        setARStep: (t) => {
+          state.arStep = t;
+          updateARPreview();
+          render3D();
+        },
+        renderNow: render3D
+      };
+
+      // Initialize UI & Start 60 FPS Render Loop
+      rebuildFocusLayerButtons();
+      updateARPreview();
+      buildScene3D();
+      setStage(0, true);
+      cam.yaw = cam.goalYaw; cam.pitch = cam.goalPitch; cam.dist = cam.goalDist;
+      cam.tx = cam.goalTx; cam.ty = cam.goalTy; cam.tz = cam.goalTz;
+      render3D();
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,3011 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Transformer 架构动态数据流演示播放器 · 60s 精讲版</title>
+  <style>
+    :root {
+      --bg: #faf8f5;
+      --surface: #ffffff;
+      --elevated: #f3efe8;
+      --border: #e5dfd5;
+      --border-strong: #cfc7ba;
+      --text: #18181b;
+      --muted: #6b665e;
+      --accent: #1e40af;
+      --accent-soft: #eff6ff;
+      --sage: #15803d;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Microsoft YaHei', 'PingFang SC', 'Inter', system-ui, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 8px 16px 10px;
+      gap: 7px;
+    }
+    body.capture-mode {
+      padding: 0;
+      gap: 0;
+      background: #faf8f5;
+      overflow: hidden;
+    }
+    body.capture-mode .player-dock,
+    body.capture-mode .player-footer,
+    body.capture-mode .top-breadcrumb {
+      display: none !important;
+    }
+    body.capture-mode .player-theater {
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      width: 100vw;
+      height: 100vh;
+      max-width: none;
+    }
+    body.capture-mode .stage-frame {
+      height: 100vh;
+    }
+
+    .top-breadcrumb {
+      width: min(97vw, 1540px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 2px 4px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .brand-title {
+      font-weight: 800;
+      font-size: 15px;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-tag {
+      background: var(--elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--accent);
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .top-links {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .player-theater {
+      width: min(97vw, 1520px, calc((100vh - 178px) * 16 / 9));
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 20px 54px -14px rgba(24, 24, 27, 0.14);
+      display: flex;
+      flex-direction: column;
+    }
+    .player-theater:fullscreen {
+      width: 100vw;
+      height: 100vh;
+      border-radius: 0;
+      border: none;
+      background: #faf8f5;
+      justify-content: space-between;
+    }
+    .player-theater:fullscreen .stage-frame {
+      flex: 1;
+      aspect-ratio: auto;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #faf8f5;
+    }
+    .player-theater:fullscreen canvas#tf-canvas {
+      max-height: 100%;
+      width: auto;
+      max-width: 100%;
+    }
+
+    .stage-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #faf8f5;
+      overflow: hidden;
+    }
+    canvas#tf-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      cursor: pointer;
+    }
+    .stage-toast {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) scale(0.92);
+      background: rgba(24, 24, 27, 0.78);
+      color: #ffffff;
+      padding: 12px 24px;
+      border-radius: 999px;
+      font-size: 16px;
+      font-weight: 700;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .stage-toast.show {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    /* Native-Feel Player Control Dock */
+    .player-dock {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 8px 18px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      user-select: none;
+    }
+
+    .seekbar-wrap {
+      position: relative;
+      height: 22px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+      touch-action: none;
+    }
+    .seekbar-track {
+      position: relative;
+      width: 100%;
+      height: 6px;
+      background: #e6e0d6;
+      border-radius: 999px;
+      transition: height 0.14s ease;
+    }
+    .seekbar-wrap:hover .seekbar-track,
+    .seekbar-wrap.dragging .seekbar-track {
+      height: 9px;
+    }
+    .seekbar-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      height: 100%;
+      width: 0%;
+      background: #1e40af;
+      border-radius: 999px;
+      pointer-events: none;
+    }
+    .seekbar-ticks {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .seek-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: rgba(255, 255, 255, 0.85);
+      transform: translateX(-1px);
+    }
+    .seekbar-thumb {
+      position: absolute;
+      top: 50%;
+      left: 0%;
+      width: 15px;
+      height: 15px;
+      background: #1e40af;
+      border: 2.5px solid #ffffff;
+      border-radius: 50%;
+      box-shadow: 0 2px 6px rgba(24, 24, 27, 0.25);
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      transition: width 0.12s, height 0.12s;
+    }
+    .seekbar-wrap:hover .seekbar-thumb,
+    .seekbar-wrap.dragging .seekbar-thumb {
+      width: 18px;
+      height: 18px;
+    }
+    .seek-tooltip {
+      position: absolute;
+      bottom: 26px;
+      left: 0;
+      transform: translateX(-50%);
+      background: #18181b;
+      color: #ffffff;
+      font-family: 'JetBrains Mono', Consolas, monospace;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 6px;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.12s;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    }
+    .seekbar-wrap:hover .seek-tooltip,
+    .seekbar-wrap.dragging .seek-tooltip {
+      opacity: 1;
+    }
+
+    .dock-controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .dock-left, .dock-center, .dock-right {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      background: var(--elevated);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      padding: 6px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.14s;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+    .btn-primary {
+      background: #18181b;
+      border: 1px solid #18181b;
+      color: #ffffff;
+      padding: 6px 14px;
+    }
+    .btn-primary:hover { background: #27272a; border-color: #27272a; color: #ffffff; }
+    .btn-toggle.active {
+      background: #1e40af;
+      border-color: #1e40af;
+      color: #ffffff;
+    }
+
+    .time-readout {
+      font-family: 'JetBrains Mono', Consolas, monospace;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text);
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 8px;
+      white-space: nowrap;
+    }
+
+    .speed-group {
+      display: inline-flex;
+      align-items: center;
+      background: var(--elevated);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .speed-prefix {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--muted);
+      padding: 0 7px;
+    }
+    .speed-btn {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-family: 'JetBrains Mono', Consolas, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+    .speed-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.7); }
+    .speed-btn.active {
+      background: #18181b;
+      color: #ffffff;
+    }
+    .speed-btn.slow.active {
+      background: #b45309;
+      color: #ffffff;
+    }
+
+    .player-footer {
+      width: min(97vw, 1540px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--muted);
+      padding: 0 2px;
+    }
+    .scene-pills {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .scene-pill {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 4px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.12s;
+    }
+    .scene-pill:hover, .scene-pill.active {
+      border-color: #1e40af;
+      color: #1e40af;
+      background: #eff6ff;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="top-breadcrumb">
+    <div class="brand-title">
+      <span>Transformer 架构动态数据流播放器</span>
+      <span class="brand-tag">60s 12节点公式值演进</span>
+      <span style="font-size:12px;color:#78716c;font-weight:500;">快捷键：空格 播放/暂停 · ←/→ 微调 ±1s · Z 放大架构流 · F 全屏</span>
+    </div>
+    <div class="top-links">
+      <button id="btn-export-mp4" class="btn">导出 MP4 视频</button>
+      <a href="index.html" class="btn">← 返回交互实验室</a>
+    </div>
+  </div>
+
+  <div class="player-theater" id="player-theater">
+    <div class="stage-frame">
+      <canvas id="tf-canvas" width="1920" height="1080"></canvas>
+      <div class="stage-toast" id="stage-toast"></div>
+    </div>
+
+    <div class="player-dock">
+      <!-- Real Video Seekbar Track -->
+      <div class="seekbar-wrap" id="seekbar-wrap" role="slider" aria-label="播放进度条" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0">
+        <div class="seekbar-track">
+          <div class="seekbar-fill" id="seekbar-fill"></div>
+          <div class="seekbar-ticks" id="seekbar-ticks"></div>
+          <div class="seekbar-thumb" id="seekbar-thumb"></div>
+        </div>
+        <div class="seek-tooltip" id="seek-tooltip">00.0s</div>
+      </div>
+
+      <!-- Transport + Speed + View Mode Bar -->
+      <div class="dock-controls-row">
+        <div class="dock-left">
+          <button id="btn-play" class="btn btn-primary">⏸ 暂停</button>
+          <button id="btn-prev-node" class="btn" title="上一节点 (Shift+←)">⏮ 上节点</button>
+          <button id="btn-step-back" class="btn" title="后退 1 秒 (←)">⏪ -1s</button>
+          <button id="btn-step-fwd" class="btn" title="前进 1 秒 (→)">+1s ⏩</button>
+          <button id="btn-next-node" class="btn" title="下一节点 (Shift+→)">下节点 ⏭</button>
+          <button id="btn-replay" class="btn" title="回到开头">↺ 重播</button>
+          <span id="time-label" class="time-readout">00.0s / 60.0s · ①词嵌入</span>
+        </div>
+
+        <div class="dock-center">
+          <div class="speed-group" role="group" aria-label="播放倍速控制">
+            <span class="speed-prefix">慢放/倍速</span>
+            <button class="speed-btn slow" data-speed="0.25" title="超慢精研（每节点 20 秒）">0.25x</button>
+            <button class="speed-btn slow" data-speed="0.5" title="半速慢放（每节点 10 秒）">0.5x</button>
+            <button class="speed-btn slow" data-speed="0.75">0.75x</button>
+            <button class="speed-btn active" data-speed="1">1.0x</button>
+            <button class="speed-btn" data-speed="1.5">1.5x</button>
+          </div>
+        </div>
+
+        <div class="dock-right">
+          <button id="btn-zoom-flow" class="btn btn-toggle" title="切换放大双塔流动聚焦视角 (Z)">🔎 放大架构流</button>
+          <button id="btn-fullscreen" class="btn" title="全屏剧场模式 (F)">⛶ 全屏</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="player-footer">
+    <div id="scene-pills" class="scene-pills"></div>
+    <div id="export-status">1920×1080 · 12节点全流程公式值演进 · 我 喜欢 猫 → I like cats</div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const W = 1920;
+      const H = 1080;
+      const DURATION = 60.0;
+      const FONT_SANS = '"Microsoft YaHei", "PingFang SC", "Inter", system-ui, sans-serif';
+      const FONT_MONO = '"JetBrains Mono", "Cascadia Code", Consolas, monospace';
+
+      // Warm-White Minimalist Editorial Palette (Zero neon)
+      const PAL = {
+        bgCanvas: '#FAF8F5',
+        surface: '#FFFFFF',
+        surfaceAlt: '#F4F0EA',
+        hairline: '#E6E0D6',
+        borderStrong: '#CFC7BA',
+        ink: '#18181B',
+        graphite: '#44403C',
+        stone: '#78716C',
+        cobalt: '#1E40AF',
+        cobaltSoft: '#EFF6FF',
+        teal: '#0F766E',
+        tealSoft: '#F0FDFA',
+        plum: '#5B4B8A',
+        plumSoft: '#F5F3FF',
+        ochre: '#B45309',
+        ochreSoft: '#FFFBEB',
+        crimson: '#B91C1C',
+        crimsonSoft: '#FFF1F2',
+        sage: '#15803D',
+        sageSoft: '#F0FDF4'
+      };
+
+      const clamp01 = v => Math.max(0, Math.min(1, v));
+      const lerp = (a, b, t) => a + (b - a) * clamp01(t);
+      const easeOutCubic = t => 1 - Math.pow(1 - clamp01(t), 3);
+      const easeInOut = t => {
+        const x = clamp01(t);
+        return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+      };
+      const fmtVec = (arr, d = 2) => '[' + arr.map(v => v.toFixed(d)).join(', ') + ']';
+
+      const PHASES = [
+        '01 输入编码',
+        '02 编码塔理解',
+        '03 解码掩码与对齐',
+        '04 精炼与自回归'
+      ];
+
+      // 12 Node-by-Node Scenes (5.0s each = 60.0s total)
+      const SCENES = [
+        {
+          id: 0, start: 0.0, end: 5.0, phase: 0, nodeId: 'enc_emb', pillName: '①词嵌入',
+          cam: { x: 540, y: 604 },
+          title: '01 · 源句分词与词嵌入缩放 (Embedding × √d)',
+          shape: 'Tokens [3] → Tensor [3, 4]',
+          why: '词表 ID 无语义距离；放大 √4=2.0 倍防被后续 [-1, 1] 位置波冲淡',
+          wirePacket: '我喜欢猫 → [3,4]',
+          nodeLiveTag: 'W_E[102]×2 → [0.20,0.50,-0.10,0.80]',
+          formulaTitle: '公式演变 · 词嵌入查表与 √d 缩放（“喜欢”）',
+          formulaEq: 'X_embed = W_E[ID] × √d_model     (d_model = 4  ⟹  √d_model = 2.0)',
+          stages: ['查表取值', '倍乘缩放', '定态输出'],
+          allStageLines: [
+            '① ID=102("喜欢") 查词表矩阵 W_E → [0.10, 0.25, -0.05, 0.40]',
+            '② 乘缩放系数 √4 = 2.0 放大语义幅值',
+            '③ 输出 X_embed[1] = [0.20, 0.50, -0.10, 0.80] (模长翻倍)'
+          ],
+          getEvolution(lt) {
+            const k = lt < 0.25 ? 1.0 : lerp(1.0, 2.0, easeInOut((lt - 0.25) / 0.45));
+            const cur = [0.10 * k, 0.25 * k, -0.05 * k, 0.40 * k];
+            if (lt < 0.28) {
+              return {
+                stageIdx: 0,
+                stepText: '① ID=102("喜欢") 查词表矩阵 W_E → 原始初始向量 [0.10, 0.25, -0.05, 0.40] (模长 0.48)',
+                outText: '↳ 待放大信号：词义模长仅 0.48，准备乘以缩放系数 √4 = 2.0'
+              };
+            }
+            if (lt < 0.72) {
+              return {
+                stageIdx: 1,
+                stepText: `② 逐维缩放计算 (×${k.toFixed(2)}):  [0.10×${k.toFixed(2)}, 0.25×${k.toFixed(2)}, -0.05×${k.toFixed(2)}, 0.40×${k.toFixed(2)}]`,
+                outText: `↳ 瞬时演进值:  ${fmtVec(cur)}   (模长提升至 ${(0.48 * k).toFixed(2)})`
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ 缩放计算完成:  [0.10×2.0, 0.25×2.0, -0.05×2.0, 0.40×2.0] = [0.20, 0.50, -0.10, 0.80]',
+              outText: '↳ 节点输出定态:  X_embed[1] = [0.20, 0.50, -0.10, 0.80]  (信号强度翻倍 → 送入 PE 层)'
+            };
+          },
+          subtitle: '① 汉字切分为 ID [101, 102, 103]，查表得 4 维向量后乘以 √4=2.0 放大语义，避免被位置波掩盖'
+        },
+        {
+          id: 1, start: 5.0, end: 10.0, phase: 0, nodeId: 'enc_pe', pillName: '②位置编码',
+          cam: { x: 540, y: 604 },
+          title: '02 · 正余弦位置编码注入 (Positional Encoding)',
+          shape: 'Tensor [3, 4] + PE [3, 4]',
+          why: '纯注意力无语序概念；利用几何频率波为每个字打上唯一时空坐标',
+          wirePacket: 'X + PE(pos)',
+          nodeLiveTag: '+PE(1) → [1.04, 1.04, -0.09, 1.80]',
+          formulaTitle: '公式演变 · 波长计算与叠加（pos=1 “喜欢”）',
+          formulaEq: 'PE(pos, 2i)=sin(pos/10000^(2i/d)),  PE(pos, 2i+1)=cos(...)  →  X_in = X_embed + PE',
+          stages: ['求波函数值', '逐维累加', '时空合体'],
+          allStageLines: [
+            '① pos=1 计算高频 sin(1)=0.84, cos(1)=0.54 与低频 [0.01, 1.00]',
+            '② 逐维加法：[0.20, 0.50, -0.10, 0.80] + [0.84, 0.54, 0.01, 1.00]',
+            '③ 输出 X_in[1] = [1.04, 1.04, -0.09, 1.80] (词义+位序绑定)'
+          ],
+          getEvolution(lt) {
+            const p = easeInOut(clamp01((lt - 0.30) / 0.45));
+            const cur = [lerp(0.20, 1.04, p), lerp(0.50, 1.04, p), lerp(-0.10, -0.09, p), lerp(0.80, 1.80, p)];
+            if (lt < 0.30) {
+              return {
+                stageIdx: 0,
+                stepText: '① pos=1, i=0: sin(1)=0.84, cos(1)=0.54 | i=1: sin(0.01)=0.01, cos(0.01)=1.00',
+                outText: '↳ 生成位置波向量:  PE(1) = [0.84, 0.54, 0.01, 1.00]'
+              };
+            }
+            if (lt < 0.75) {
+              return {
+                stageIdx: 1,
+                stepText: '② 对位逐元素加法:  [0.20, 0.50, -0.10, 0.80] + [0.84, 0.54, 0.01, 1.00]',
+                outText: `↳ 动态混合演变 (${Math.round(p * 100)}%):  ${fmtVec(cur)}`
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ [0.20+0.84, 0.50+0.54, -0.10+0.01, 0.80+1.00] = [1.04, 1.04, -0.09, 1.80]',
+              outText: '↳ 节点输出定态:  X_in[1] = [1.04, 1.04, -0.09, 1.80]  (同时编码词义与第2词位置)'
+            };
+          },
+          subtitle: '② 高频 sin 与低频 cos 波形分别算出 [0.84, 0.54, 0.01, 1.00] 并逐维叠加，使模型严格分辨词序'
+        },
+        {
+          id: 2, start: 10.0, end: 15.0, phase: 1, nodeId: 'enc_mha', pillName: '③多头注意力',
+          cam: { x: 540, y: 540 },
+          title: '03 · 多头自注意力机制 (MHA: Q·Kᵀ/√d_k → Softmax → A·V)',
+          shape: 'Q,K,V [3, 2×2] → Concat·W^O [3, 4]',
+          why: '分裂成多头并联空间，缩放点积控方差，令全句每个词相互融合上下文',
+          wirePacket: 'Q·Kᵀ/√2 → A·V',
+          nodeLiveTag: 'Concat·W^O → [1.25,1.65,1.90,2.70]',
+          formulaTitle: '公式演变 · 点积 → ÷√2 → Softmax → 拼接融合',
+          formulaEq: 'A = Softmax( Q·Kᵀ / √d_k ) · V,     MultiHead = Concat(Head₁, Head₂) · W^O',
+          stages: ['点积 QKᵀ', '缩放 ÷√2', 'Softmax', '加权融合'],
+          allStageLines: [
+            '① 点积 Q·Kᵀ = [[1.00, 0.00], [0.00, 2.00]]',
+            '② 缩放 ÷√2 (1.414) → [[0.71, 0.00], [0.00, 1.41]]',
+            '③ Softmax 行概率 → "我"[67%,33%], "喜欢"[20%,80%]',
+            '④ A·V 混合 + Concat(H₁,H₂)·W^O = [1.25, 1.65, 1.90, 2.70]'
+          ],
+          getEvolution(lt) {
+            if (lt < 0.25) {
+              return {
+                stageIdx: 0,
+                stepText: '① 点积 S = Q·Kᵀ ("我","喜欢"): [[1,0],[0,2]] × [[1,0],[0,1]]ᵀ = [[1.00, 0.00], [0.00, 2.00]]',
+                outText: '↳ 未缩放得分:  对角线出现高内积 2.00，高维空间直接指数化会导致梯度饱和'
+              };
+            }
+            if (lt < 0.50) {
+              return {
+                stageIdx: 1,
+                stepText: '② 除以 √d_k = √2 ≈ 1.414:  S₀₀ = 1.0/1.414 = 0.707,   S₁₁ = 2.0/1.414 = 1.414',
+                outText: '↳ 缩放稳定矩阵:  S_scaled = [[0.71, 0.00], [0.00, 1.41]]'
+              };
+            }
+            if (lt < 0.75) {
+              return {
+                stageIdx: 2,
+                stepText: '③ 行 Softmax: "我" e^0.71/(2.03+1)=[67%,33%] | "喜欢" 1.0/(1+4.11)=[20%,80%]',
+                outText: '↳ 注意力权重确立:  全句建立双向概率关联，准备抽取 Value 语义值'
+              };
+            }
+            return {
+              stageIdx: 3,
+              stepText: '④ A·V 混合: "喜欢"=[5.20, 6.80]；头1[1.2,0.4]∥头2[0.1,2.5] × W^O → 融合向量',
+              outText: '↳ 节点输出定态:  MHA_out = [1.25, 1.65, 1.90, 2.70]  (多头语义完成汇合)'
+            };
+          },
+          subtitle: '③ 数据分投到 Q/K/V 与多头空间：点积除以 √2、Softmax 权重化后加权 V，并经 Concat·W^O 合体'
+        },
+        {
+          id: 3, start: 15.0, end: 20.0, phase: 1, nodeId: 'enc_ln', pillName: '④残差稳压',
+          cam: { x: 540, y: 520 },
+          title: '04 · 残差直通高速路与层归一化 (Add & LayerNorm)',
+          shape: 'x + MHA(x) → LN [3, 4]',
+          why: '左旁路 +x 防深层梯度消失；LayerNorm 将均值拉回 0、方差压至 1 稳住数值',
+          wirePacket: '⊕ +x 汇入 LN',
+          nodeLiveTag: 'μ=6→0, σ=3.74→1 → [-1.14,1.00..]',
+          formulaTitle: '公式演变 · 残差合流 → 统计矩 → LN稳压',
+          formulaEq: 'x_add = x + MHA(x),    LN(x) = γ · (x - μ) / √(σ² + ε) + β   (γ=2, β=1)',
+          stages: ['残差合流', '算均值方差', '零均值化', '仿射输出'],
+          allStageLines: [
+            '① 左旁路 +x 与 MHA 合流 → [2.0, 6.0, 4.0, 12.0]',
+            '② 计算均值 μ = 6.00，方差 σ² = 14.0 → 标准差 σ = 3.742',
+            '③ 标准化 (x - 6.00)/3.742 = [-1.069, 0.000, -0.535, +1.604]',
+            '④ 仿射映射 (γ=2, β=1) → [-1.14, 1.00, -0.07, 4.21]'
+          ],
+          getEvolution(lt) {
+            if (lt < 0.25) {
+              return {
+                stageIdx: 0,
+                stepText: '① 左侧残差旁路与 MHA 输出汇合:  x_add = x + MHA(x) = [2.0, 6.0, 4.0, 12.0]',
+                outText: '↳ 当前分布失衡:  最小 2.0、最大 12.0，跨层累加将持续放大导致训练震荡'
+              };
+            }
+            if (lt < 0.50) {
+              return {
+                stageIdx: 1,
+                stepText: '② μ = (2+6+4+12)/4 = 6.00;  σ² = [(2-6)²+(6-6)²+(4-6)²+(12-6)²]/4 = 14.0',
+                outText: '↳ 算出标准差:  σ = √14.0 ≈ 3.742   (准备中心化与幅度压缩)'
+              };
+            }
+            if (lt < 0.75) {
+              return {
+                stageIdx: 2,
+                stepText: '③ 标准化 (x - 6.00) / 3.742 = [(2-6)/3.742, 0, (4-6)/3.742, (12-6)/3.742]',
+                outText: '↳ 零均值单位方差:  [-1.069, 0.000, -0.535, +1.604]  (均值=0, 标准差=1)'
+              };
+            }
+            return {
+              stageIdx: 3,
+              stepText: '④ 可学习缩放偏移 (γ=2.0, β=1.0):  2.0 × [-1.069, 0.0, -0.535, 1.604] + 1.0',
+              outText: '↳ 节点输出定态:  LN(x) = [-1.14, 1.00, -0.07, 4.21]  (稳态向量送往 FFN)'
+            };
+          },
+          subtitle: '④ 左侧残差高速路把原始信息直通送入 ⊕ 节点，经均值 μ=6.0 与标准差 σ=3.742 归一化拉稳张量分布'
+        },
+        {
+          id: 4, start: 20.0, end: 25.0, phase: 1, nodeId: 'enc_ffn', pillName: '⑤前馈FFN',
+          cam: { x: 540, y: 460 },
+          title: '05 · 前馈神经网络 FFN (4倍升维 → ReLU去噪 → 降维)',
+          shape: '[2] → W₁ [4] → ReLU → W₂ [2]',
+          why: '对每个词独立进行“先扩宽思考、ReLU 抹零冗余、再压缩提纯”非线性变换',
+          wirePacket: '2→4(ReLU)→2',
+          nodeLiveTag: 'max(0,-4)=0 → W₂ [3.0, -2.0]',
+          formulaTitle: '公式演变 · 升维 → ReLU 截断 → 降维',
+          formulaEq: 'FFN(x) = max(0, x · W₁ + b₁) · W₂ + b₂      (升维提取特征再压回 d_model)',
+          stages: ['升维 xW₁', 'ReLU 截断', '降维回传'],
+          allStageLines: [
+            '① 输入 [1.0, -2.0] 经 W₁(2×4) 升维 → [0.0, -4.0, 0.5, 3.0]',
+            '② ReLU 非线性截断 max(0, -4.0) → [0.0, 0.0, 0.5, 3.0]',
+            '③ 线性降维乘以 W₂(4×2)+b₂ → 输出 [3.0, -2.0]'
+          ],
+          getEvolution(lt) {
+            const r = easeInOut(clamp01((lt - 0.34) / 0.30));
+            if (lt < 0.33) {
+              return {
+                stageIdx: 0,
+                stepText: '① 输入 [1.0, -2.0] 经 W₁(2×4) 升维至 4 倍宽度:  h_raw = [0.0, -4.0, 0.5, 3.0]',
+                outText: '↳ 注意第 1 通道为负值 -4.0：非线性激活前将保留无效抑制信号'
+              };
+            }
+            if (lt < 0.70) {
+              const negVal = lerp(-4.0, 0.0, r);
+              return {
+                stageIdx: 1,
+                stepText: `② 激活截断 max(0, [0.0, -4.0, 0.5, 3.0]) → max(0, -4.0) 归零演变: ${negVal.toFixed(2)}`,
+                outText: `↳ ReLU 输出:  [${[0.0, negVal, 0.5, 3.0].map(v => v.toFixed(1)).join(', ')}]  (负噪声强制灭活!)`
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ 降维投影乘以 W₂(4×2)+b₂:  [0.0, 0.0, 0.5, 3.0] · W₂ + b₂ = [3.0, -2.0]',
+              outText: '↳ 节点输出定态:  FFN_out = [3.0, -2.0]  (维度完美恢复，与 FFN 残差汇合)'
+            };
+          },
+          subtitle: '⑤ 每个词向量单独进 FFN 先 4 倍升维扩宽，由 ReLU 把 -4.0 精确归零后乘 W₂ 降维回原尺寸'
+        },
+        {
+          id: 5, start: 25.0, end: 30.0, phase: 1, nodeId: 'enc_out', pillName: '⑥记忆库H_enc',
+          cam: { x: 610, y: 444 },
+          title: '06 · 编码器记忆库输出 H_enc 与跨塔键/值分离',
+          shape: 'Encoder_N → H_enc [3, 4] → K_enc, V_enc',
+          why: 'N 层编码堆叠完毕，将中文全句凝练成静态全局记忆，分身 K_enc, V_enc 跨塔待命',
+          wirePacket: 'K_enc, V_enc 跨塔',
+          nodeLiveTag: 'H_enc[3,4] 释放 K, V 内存桥',
+          formulaTitle: '公式演变 · N层 H_enc → K_enc / V_enc',
+          formulaEq: 'H_enc = Encoder_N(X_in),     K_enc = H_enc · W_K^enc,     V_enc = H_enc · W_V^enc',
+          stages: ['N层收敛', '投影K/V', '跨塔待命'],
+          allStageLines: [
+            '① 叠代 N=6 层输出全句矩阵 H_enc ("我"[3,-2..], "猫"[10.92,2.76..])',
+            '② 线性投影分出目录键 K_enc 与语义载荷值 V_enc',
+            '③ 沿中桥持续推送 K_enc, V_enc[3,4] 至 Decoder Cross-Attn'
+          ],
+          getEvolution(lt) {
+            if (lt < 0.35) {
+              return {
+                stageIdx: 0,
+                stepText: '① 叠代第 N=6 层输出全句中文矩阵:  "我"[3.0,-2.0..], "喜欢"[8.86,7.01..], "猫"[10.92,2.76..]',
+                outText: '↳ 中文理解定型:  每个字均已饱含“谁喜欢什么”的全句语境关系'
+              };
+            }
+            if (lt < 0.70) {
+              return {
+                stageIdx: 1,
+                stepText: '② 记忆线性分化:  K_enc = H_enc·W_K (索引目录键)  |  V_enc = H_enc·W_V (真实中文含义值)',
+                outText: '↳ K_enc 负责响应解码器“你在找哪个中文字？”，V_enc 负责提供对应语义特征'
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ 沿中桥持续推送 K_enc[3,4], V_enc[3,4] 至 Decoder 第 10 节点 Cross-Attention',
+              outText: '↳ 编码塔收官就绪:  中文记忆库常驻锁定，准备支持英文逐词自回归译文生成！'
+            };
+          },
+          subtitle: '⑥ 经 N 层理解与 FFN 残差稳压后形成全局记忆 H_enc [3,4]，分离 K_enc, V_enc 跨桥输往解码塔'
+        },
+        {
+          id: 6, start: 30.0, end: 35.0, phase: 2, nodeId: 'dec_in', pillName: '⑦右移输入',
+          cam: { x: 752, y: 604 },
+          title: '07 · 解码器右移前缀输入与位置编码 (Shifted Right)',
+          shape: 'Prefix [<BOS>, I, like] → Tensor [3, 4]',
+          why: '生成第 3 个英文词 "cats" 时，必须将已译出的前序词右移一位输入解码端作为依据',
+          wirePacket: '[<BOS>, I, like]',
+          nodeLiveTag: '"like" + PE(2) → [1.13,-0.56,0.62,1.30]',
+          formulaTitle: '公式演变 · 右移前缀 → 词嵌入 ×√d + PE',
+          formulaEq: 'Y_{<3} = ["<BOS>", "I", "like"],    H_dec^(0) = Lookup(Y_{<3}) · √d + PE_dec',
+          stages: ['右移构建', '查表缩放', '叠加位波'],
+          allStageLines: [
+            '① t=3 右移构建前缀 Y_{<3} = ["<BOS>", "I", "like"] → 预测 "cats"',
+            '② "like"(pos=2) 嵌入缩放 ×√4 = [0.22, -0.14, 0.60, 0.30]',
+            '③ + PE_dec(2)[0.91,-0.42,0.02,1.0] = [1.13, -0.56, 0.62, 1.30]'
+          ],
+          getEvolution(lt) {
+            const p = easeInOut(clamp01((lt - 0.40) / 0.45));
+            const cur = [lerp(0.22, 1.13, p), lerp(-0.14, -0.56, p), lerp(0.60, 0.62, p), lerp(0.30, 1.30, p)];
+            if (lt < 0.34) {
+              return {
+                stageIdx: 0,
+                stepText: '① 当前预测步 t=3 ("cats"):  真值右移插入起始符 → Y_{<3} = ["<BOS>", "I", "like"]',
+                outText: '↳ 位置对齐:  pos=0("<BOS>")→译I | pos=1("I")→译like | pos=2("like")→即将预测 cats'
+              };
+            }
+            if (lt < 0.70) {
+              return {
+                stageIdx: 1,
+                stepText: '② 目标词 "like" (pos=2) 嵌入放大:  [0.11, -0.07, 0.30, 0.15] × √4 = [0.22, -0.14, 0.60, 0.30]',
+                outText: `↳ 准备叠加 PE_dec(2) = [0.91, -0.42, 0.02, 1.00]:  当前合成中 ${fmtVec(cur)}`
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ 叠加目标位波:  [0.22, -0.14, 0.60, 0.30] + [0.91, -0.42, 0.02, 1.00] = [1.13, -0.56, 0.62, 1.30]',
+              outText: '↳ 节点输出定态:  H_dec^(0)[2] = [1.13, -0.56, 0.62, 1.30]  (送入因果掩码自注意力)'
+            };
+          },
+          subtitle: '⑦ 右侧解码塔启动！将已译出的 "<BOS> I like" 右移输入，嵌入放大并注入目标位置编码'
+        },
+        {
+          id: 7, start: 35.0, end: 40.0, phase: 2, nodeId: 'dec_mask', pillName: '⑧因果掩码',
+          cam: { x: 752, y: 580 },
+          title: '08 · 解码器因果掩码自注意力 (Masked Self-Attention -∞)',
+          shape: 'Scores [3, 3] + M_causal → Lower Triangular',
+          why: '严防“看未来答案作弊”：未来位置强制加 -∞，经 exp(-∞)=0 物理归零切断偷看路径',
+          wirePacket: '上三角加 -∞ → 0%',
+          nodeLiveTag: 'e^(-∞)=0.000 → [14%, 86%, 0%]',
+          formulaTitle: '公式演变 · 点积 → -∞ 掩码 → Softmax',
+          formulaEq: 'MaskedAttn = Softmax( Q·Kᵀ/√d_k + M_causal )·V,    M_{ij} = -∞ (当 j > i)',
+          stages: ['原始得分', '加 -∞ 掩码', 'Softmax 归零'],
+          allStageLines: [
+            '① 行1 "I" 原始得分 [1.20, 3.00, 2.10] (⚠️ 偷看未来词 like=2.10)',
+            '② 上三角注入 M_causal(-∞) → [1.20, 3.00, -∞]',
+            '③ Softmax: e^1.2=3.32, e^3=20.09, e^(-∞)=0 → [14%, 86%, 0%]'
+          ],
+          getEvolution(lt) {
+            if (lt < 0.34) {
+              return {
+                stageIdx: 0,
+                stepText: '① 未掩码得分 S (行1 "I"):  [<BOS>: 1.20,  I: 3.00,  like: 2.10]  ⚠️ 已偷看到未来词 like!',
+                outText: '↳ 风险警告:  若直接 Softmax，"I" 会从未来尚未出现的 "like" 偷取答案信息'
+              };
+            }
+            if (lt < 0.68) {
+              return {
+                stageIdx: 1,
+                stepText: '② 注入上三角掩码 M[1]:  [1.20, 3.00, 2.10] + [0, 0, -∞] = [1.20, 3.00, -∞]',
+                outText: '↳ 物理锁死触发:  右侧未来列得分全部跌入负无穷 -∞'
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ Softmax 行计算:  e^1.20=3.32,  e^3.00=20.09,  e^(-∞)=0.000  (分母=23.41)',
+              outText: '↳ 节点输出定态:  行"I"权重=[14%, 86%, 0%] | 行"like"=[3%, 10%, 87%] (严格单向因果)'
+            };
+          },
+          subtitle: '⑧ 矩阵右上角填入负无穷 -∞ 并在 Softmax 下化作 0.00%，确保每个英文词只能向左侧历史学习'
+        },
+        {
+          id: 8, start: 40.0, end: 45.0, phase: 2, nodeId: 'dec_ln', pillName: '⑨解码LN',
+          cam: { x: 752, y: 530 },
+          title: '09 · 解码端残差连接、层归一化与 Query 准备',
+          shape: 'H_dec^(0) + MaskedAttn → H_mid → Q_dec',
+          why: '把“刚形成的英文句法状态”用残差+LN 稳压后，投影成向中文提问的 Query 向量',
+          wirePacket: '生成提问 Q_dec',
+          nodeLiveTag: 'LN → Q_dec("like 后翻译谁?")',
+          formulaTitle: '公式演变 · 语境合并 → LN稳压 → 投影 Q_dec',
+          formulaEq: 'H_mid = LN( H_dec^(0) + MaskedAttn(H_dec^(0)) ),     Q_dec = H_mid · W_Q^cross',
+          stages: ['英文上下文加权', '残差与稳压', '投影 Q_dec'],
+          allStageLines: [
+            '① pos=2("like") 合并前序上下文与残差 → x_mid = [1.60, -0.80, 2.40, 3.20]',
+            '② 层归一化 (μ=1.60, σ=1.497) → [0.00, -1.60, 0.53, 1.07]',
+            '③ H_mid[2] · W_Q^cross → 生成跨塔提问 Q_dec'
+          ],
+          getEvolution(lt) {
+            const p = easeInOut(clamp01((lt - 0.34) / 0.34));
+            const raw = [1.60, -0.80, 2.40, 3.20];
+            const std = [0.00, -1.60, 0.53, 1.07];
+            const cur = raw.map((v, i) => lerp(v, std[i], p));
+            if (lt < 0.34) {
+              return {
+                stageIdx: 0,
+                stepText: '① pos=2 ("like") 聚合前序 V_dec:  3%·V(<BOS>) + 10%·V(I) + 87%·V(like) 并与输入残差相加',
+                outText: '↳ 合并后向量 x_mid = [1.60, -0.80, 2.40, 3.20]  (准备进入解码端层归一化)'
+              };
+            }
+            if (lt < 0.70) {
+              return {
+                stageIdx: 1,
+                stepText: '② 均值 μ=(1.6-0.8+2.4+3.2)/4 = 1.60,  σ=1.497  →  标准化 (x - 1.60) / 1.497',
+                outText: `↳ 稳态演变中:  ${fmtVec(cur)}  (均值归 0，极值收敛)`
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ H_mid[2]=[0.00,-1.60,0.53,1.07] 乘以 W_Q^cross → Q_dec("已在 I like 之后，求下一个词")',
+              outText: '↳ 节点输出定态:  Q_dec 提问向量整装待发，即将跨越双塔检索中文 K_enc, V_enc！'
+            };
+          },
+          subtitle: '⑨ 解码塔残差融合当前已写完的 "I like" 语法态并稳压归一，投影出查询向量 Q_dec 准备跨塔提问'
+        },
+        {
+          id: 9, start: 45.0, end: 50.0, phase: 2, nodeId: 'dec_cross', pillName: '⑩交叉对齐',
+          cam: { x: 646, y: 460 },
+          title: '10 · 跨塔交叉注意力 (Cross-Attention · 中英语义对齐)',
+          shape: 'Q_dec [3, 4] × K,V_enc [3, 4] → [3, 4]',
+          why: '翻译心脏！英文查询 Q_dec 检索中文键 K_enc，锁定中文“猫”并抽走其特征向量 V_enc',
+          wirePacket: '80% 锁定中文“猫”',
+          nodeLiveTag: '0.80·V(猫)+.. → [9.92,2.71,-1.39,0.64]',
+          formulaTitle: '公式演变 · 跨塔评分 → 对齐权重 → 特征提取',
+          formulaEq: 'CrossAttn = Softmax( Q_dec · K_encᵀ / √d_k ) · V_enc',
+          stages: ['跨语打分', '权重对齐', '提取 V(猫)'],
+          allStageLines: [
+            '① Q_dec · K_encᵀ / √2 → S_cross = [0.10, 0.10, 2.18]',
+            '② Softmax([0.1, 0.1, 2.18]) = [10%, 10%, 80%] (高能锁定“猫”)',
+            '③ 0.1·V(我)+0.1·V(喜欢)+0.8·V(猫) = [9.92, 2.71, -1.39, 0.64]'
+          ],
+          getEvolution(lt) {
+            const sumP = easeInOut(clamp01((lt - 0.56) / 0.22));
+            const cur = [lerp(0, 9.92, sumP), lerp(0, 2.71, sumP), lerp(0, -1.39, sumP), lerp(0, 0.64, sumP)];
+            if (lt < 0.34) {
+              return {
+                stageIdx: 0,
+                stepText: '① Q_dec("like之后") × K_enc(["我","喜欢","猫"])ᵀ / √2:  S_cross = [0.10, 0.10, 2.18]',
+                outText: '↳ 内积相似度显现:  与中文“猫”匹配的键向量点积高达 2.18，遥遥领先“我/喜欢”'
+              };
+            }
+            if (lt < 0.68) {
+              return {
+                stageIdx: 1,
+                stepText: '② 指数化归并:  e^0.10=1.11,  e^0.10=1.11,  e^2.18=8.85  (Σ = 11.07)',
+                outText: '↳ 对齐权重分布:  Attn(→[我, 喜欢, 猫]) = [ 10%,  10%,  80% ]  (高能聚焦中文“猫”)'
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ 加权求和: 0.10×[3.0,-2.0..]+0.10×[8.86,7.01..]+0.80×[10.92,2.76,-1.56,0.43]',
+              outText: `↳ 节点输出定态:  Cross_out[2] = ${fmtVec(cur)}  (精确提取中文“猫”语义)`
+            };
+          },
+          subtitle: '⑩ 中英跨塔对齐核心！解码端 Q_dec 以 80% 注意力精准命中中文“猫”，抽走 V_enc 特征 [9.92, 2.71, -1.39, 0.64]'
+        },
+        {
+          id: 10, start: 50.0, end: 55.0, phase: 3, nodeId: 'dec_ffn', pillName: '⑪解码FFN',
+          cam: { x: 752, y: 444 },
+          title: '11 · 解码器残差稳压与 FFN 精炼 (Add+Norm → ReLU → Out)',
+          shape: '[9.92..] → Z [3,4] → ReLU [4] → H_final',
+          why: '把抽来的中文“猫”特征与当前英文句法融合、ReLU 过滤冗余通道，映射至英文输出语义区',
+          wirePacket: 'H_final [3, 4]',
+          nodeLiveTag: 'H_final → [1.42, -0.35, 0.88, 1.95]',
+          formulaTitle: '公式演变 · 残差稳压 Z → ReLU 提纯 → H_final',
+          formulaEq: 'Z = LN(H_mid + Cross_out),    H_final = LN( Z + max(0, Z·W₁+b₁)·W₂+b₂ )',
+          stages: ['融合稳压 Z', 'ReLU 提纯', '最终隐向量'],
+          allStageLines: [
+            '① Cross 残差稳压 Z = LN(H_mid + [9.92..]) = [2.10, 0.45, -0.60, 1.25]',
+            '② FFN ReLU: [-1.20, 1.85, -0.95, 4.10] → [0.00, 1.85, 0.00, 4.10]',
+            '③ 降维残差再稳压 H_final = [1.42, -0.35, 0.88, 1.95] → 词表投影头'
+          ],
+          getEvolution(lt) {
+            if (lt < 0.34) {
+              return {
+                stageIdx: 0,
+                stepText: '① 残差合流稳压:  Z = LN(H_mid + [9.92, 2.71, -1.39, 0.64]) = [2.10, 0.45, -0.60, 1.25]',
+                outText: '↳ 跨语合体成功:  向量同时编码“已写完 I like (主谓)”与“刚提取的宾语(猫)”'
+              };
+            }
+            if (lt < 0.68) {
+              return {
+                stageIdx: 1,
+                stepText: '② FFN 升维 ReLU:  [-1.20, 1.85, -0.95, 4.10] ──max(0,·)──► [0.00, 1.85, 0.00, 4.10]',
+                outText: '↳ 非相关候选特征(-1.20, -0.95)全部置零，仅保留“动物单复数/名词宾语”强激活通道'
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ 降维残差再稳压:  H_final = LN( Z + FFN(Z) ) = [1.42, -0.35, 0.88, 1.95]',
+              outText: '↳ 节点输出定态:  H_final[2] = [1.42, -0.35, 0.88, 1.95]  ──► 直送英文词表投影头'
+            };
+          },
+          subtitle: '⑪ 抽得的中文“猫”向量在解码端经过残差稳压与 FFN ReLU 提纯，凝练出对齐英文词表的隐状态 H_final'
+        },
+        {
+          id: 11, start: 55.0, end: 60.0, phase: 3, nodeId: 'dec_out', pillName: '⑫输出闭环',
+          cam: { x: 752, y: 506 },
+          title: '12 · Linear 词表打分、Softmax 概率决策与自回归闭环',
+          shape: 'H_final [4] → Logits [V] → "cats" 65.8%',
+          why: '线性投影给全部英文候选打分，Softmax 选中最高概率词，回传底端驱动下一时间步',
+          wirePacket: '回传 "cats" → dec_in',
+          nodeLiveTag: 'Softmax → "cats" 65.8% 🏆',
+          formulaTitle: '公式演变 · Linear 打分 → e^z → Softmax 选词',
+          formulaEq: 'z = H_final · W_vocab,    P(w_i) = e^(z_i/T) / Σ e^(z_j/T)   (T=1.0),   ŷ = argmax(P)',
+          stages: ['词表打分 z', '求 e^z 总和', 'Softmax 选词'],
+          allStageLines: [
+            '① Linear 打分 z = H_final · W_vocab:  cats=2.0, dogs=1.0, birds=0.1',
+            '② 指数放大 e^2.0=7.39, e^1.0=2.72, e^0.1=1.11 (总和 Σ=11.22)',
+            '③ Softmax: "cats" 65.8% 胜出 → 回传并入 [<BOS>, I, like, cats]'
+          ],
+          getEvolution(lt) {
+            if (lt < 0.34) {
+              return {
+                stageIdx: 0,
+                stepText: '① Linear 点积给英文候选打分 z = H_final·W_vocab:  cats=2.0,  dogs=1.0,  birds=0.1',
+                outText: '↳ 原始 Logits 分布:  z = [2.0, 1.0, 0.1]  (尚未转换为总和 100% 的概率)'
+              };
+            }
+            if (lt < 0.68) {
+              return {
+                stageIdx: 1,
+                stepText: '② 计算自然指数:  e^2.0 = 7.39,  e^1.0 = 2.72,  e^0.1 = 1.11  →  Σ = 7.39+2.72+1.11 = 11.22',
+                outText: '↳ 指数拉开差距:  z 仅差 1.0，但 e^2.0 比 e^1.0 高出 2.72 倍！'
+              };
+            }
+            return {
+              stageIdx: 2,
+              stepText: '③ 归一化: P(cats)=7.39/11.22=65.8% | P(dogs)=24.2% | P(birds)=10.0% → 选中 "cats"',
+              outText: '↳ 自回归闭环完成:  "cats" 回传底端拼成 [<BOS>, I, like, cats]，完整译出 "I like cats"!'
+            };
+          },
+          subtitle: '⑫ Softmax 计算得 "cats" 以 65.8% 概率胜出并沿右侧自回归闭环回传解码底端，完整译出 I like cats！'
+        }
+      ];
+
+      // Enlarged Dual-Tower Node Geometry (world bounds x: 28..1244, y: 98..948 -> width=1216, height=850)
+      const NODES = {
+        enc_emb:   { x: 342, y: 888, w: 364, h: 66, color: PAL.cobalt,  soft: PAL.cobaltSoft,  title: '1. 中文分词 & 词嵌入 × √d', sub: '"我" "喜欢" "猫"  →  × 2.0 放大' },
+        enc_pe:    { x: 342, y: 786, w: 364, h: 66, color: PAL.teal,    soft: PAL.tealSoft,    title: '2. 位置编码注入 + PE', sub: 'sin / cos 几何波标定语序' },
+        enc_mha:   { x: 342, y: 636, w: 364, h: 78, color: PAL.cobalt,  soft: PAL.cobaltSoft,  title: '3. 多头自注意力 (MHA)', sub: 'Softmax(QKᵀ/√d_k)·V  多头互联' },
+        enc_ln:    { x: 342, y: 508, w: 364, h: 66, color: PAL.ochre,   soft: PAL.ochreSoft,   title: '4. 残差 Add & LayerNorm', sub: '旁路 +x 合流 + 均值0 方差1 稳压' },
+        enc_ffn:   { x: 342, y: 380, w: 364, h: 66, color: PAL.crimson, soft: PAL.crimsonSoft, title: '5. 前馈网络 FFN (ReLU)', sub: '4倍升维 → 负数归零 → 降维' },
+        enc_out:   { x: 342, y: 244, w: 364, h: 78, color: PAL.sage,    soft: PAL.sageSoft,    title: '6. 中文全局记忆库 H_enc', sub: 'Encoder 记忆库 · 分离 K_enc, V_enc' },
+
+        dec_in:    { x: 930, y: 888, w: 364, h: 66, color: PAL.cobalt,  soft: PAL.cobaltSoft,  title: '7. 英文右移输入 & PE', sub: '<BOS>, I, like  →  待测 "cats"' },
+        dec_mask:  { x: 930, y: 746, w: 364, h: 76, color: PAL.crimson, soft: PAL.crimsonSoft, title: '8. 因果掩码自注意力 (-∞)', sub: '上三角 -∞ 封锁未来防偷看' },
+        dec_ln:    { x: 930, y: 620, w: 364, h: 64, color: PAL.ochre,   soft: PAL.ochreSoft,   title: '9. 解码 Add & LayerNorm', sub: '残差稳压 → 生成查询 Q_dec' },
+        dec_cross: { x: 930, y: 484, w: 364, h: 78, color: PAL.plum,    soft: PAL.plumSoft,    title: '10. 跨塔交叉注意力 Cross-Attn', sub: 'Q_dec 检索中文 K_enc, V_enc' },
+        dec_ffn:   { x: 930, y: 356, w: 364, h: 68, color: PAL.crimson, soft: PAL.crimsonSoft, title: '11. 解码 FFN & Add+Norm', sub: '跨语境提纯 → 输出 H_final' },
+        dec_out:   { x: 930, y: 226, w: 364, h: 78, color: PAL.sage,    soft: PAL.sageSoft,    title: '12. Linear & Softmax 输出', sub: '词表打分 → 自回归闭环输出' }
+      };
+      const NODE_ORDER = Object.keys(NODES);
+
+      let viewMode = 'split'; // 'split' | 'flow_zoom'
+      let playbackRate = 1.0;
+
+      function roundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, r);
+      }
+
+      function hexToRgba(hex, alpha) {
+        const clean = hex.replace('#', '');
+        const r = parseInt(clean.slice(0, 2), 16);
+        const g = parseInt(clean.slice(2, 4), 16);
+        const b = parseInt(clean.slice(4, 6), 16);
+        return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+      }
+
+      function drawBezierPoint(p0, p1, p2, p3, t) {
+        const u = 1 - t;
+        return {
+          x: u*u*u*p0.x + 3*u*u*t*p1.x + 3*u*t*t*p2.x + t*t*t*p3.x,
+          y: u*u*u*p0.y + 3*u*u*t*p1.y + 3*u*t*t*p2.y + t*t*t*p3.y
+        };
+      }
+
+      function drawPolyPoint(pts, t) {
+        let totalLen = 0;
+        const lens = [];
+        for (let i = 0; i < pts.length - 1; i++) {
+          const d = Math.hypot(pts[i+1].x - pts[i].x, pts[i+1].y - pts[i].y);
+          lens.push(d);
+          totalLen += d;
+        }
+        let target = clamp01(t) * totalLen;
+        for (let i = 0; i < lens.length; i++) {
+          if (target <= lens[i] || i === lens.length - 1) {
+            const localT = lens[i] > 0 ? target / lens[i] : 0;
+            return {
+              x: lerp(pts[i].x, pts[i+1].x, localT),
+              y: lerp(pts[i].y, pts[i+1].y, localT)
+            };
+          }
+          target -= lens[i];
+        }
+        return pts[0];
+      }
+
+      function drawSignalBeadsOnPoly(ctx, pts, time, color, count = 4, speed = 0.85) {
+        for (let i = 0; i < count; i++) {
+          const t = (time * speed + i / count) % 1;
+          const pt = drawPolyPoint(pts, t);
+          ctx.save();
+          ctx.fillStyle = PAL.surface;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 3.0;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 7.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 3.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function drawSignalBeadsOnBezier(ctx, p0, p1, p2, p3, time, color, count = 5, speed = 0.65) {
+        for (let i = 0; i < count; i++) {
+          const t = (time * speed + i / count) % 1;
+          const pt = drawBezierPoint(p0, p1, p2, p3, t);
+          ctx.save();
+          ctx.fillStyle = PAL.surface;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 3.0;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 7.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      function drawArrowHead(ctx, x, y, angle, color, size = 10) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(-size * 1.35, -size * 0.6);
+        ctx.lineTo(-size * 1.35, size * 0.6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      function drawPolyWire(ctx, pts, color, active, passed, time, arrow = true, packetText = null) {
+        if (active) {
+          // Subtle ink-wash ribbon underlay to emphasize active flow path without neon
+          ctx.save();
+          ctx.strokeStyle = hexToRgba(color, 0.14);
+          ctx.lineWidth = 10;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.save();
+        ctx.strokeStyle = active ? color : (passed ? PAL.sage : '#CFC7BA');
+        ctx.lineWidth = active ? 3.4 : (passed ? 2.2 : 1.5);
+        if (active) {
+          ctx.setLineDash([10, 6]);
+          ctx.lineDashOffset = -time * 92;
+        } else if (passed) {
+          ctx.setLineDash([]);
+        } else {
+          ctx.setLineDash([4, 4]);
+        }
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.stroke();
+        ctx.restore();
+
+        if (arrow && pts.length >= 2) {
+          const pA = pts[pts.length - 2], pB = pts[pts.length - 1];
+          const ang = Math.atan2(pB.y - pA.y, pB.x - pA.x);
+          drawArrowHead(ctx, pB.x, pB.y, ang, active ? color : (passed ? PAL.sage : '#ABA294'), active ? 10.5 : 8.5);
+        }
+        if (active) {
+          drawSignalBeadsOnPoly(ctx, pts, time, color, 4, 0.92);
+          if (packetText) {
+            const pt = drawPolyPoint(pts, (time * 0.45) % 1);
+            ctx.save();
+            ctx.font = `800 12px ${FONT_MONO}`;
+            const tw = ctx.measureText(packetText).width + 16;
+            ctx.fillStyle = color;
+            roundRect(ctx, pt.x - tw / 2, pt.y - 12, tw, 24, 12);
+            ctx.fill();
+            ctx.fillStyle = '#ffffff';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(packetText, pt.x, pt.y + 0.5);
+            ctx.restore();
+          }
+        }
+      }
+
+      function drawAddJunction(ctx, x, y, active, color) {
+        ctx.save();
+        ctx.fillStyle = active ? color : PAL.surface;
+        ctx.strokeStyle = active ? color : PAL.borderStrong;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(x, y, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = active ? '#ffffff' : PAL.stone;
+        ctx.font = `800 16px ${FONT_MONO}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('+', x, y + 0.5);
+        ctx.restore();
+      }
+
+      function getCurrentScene(t) {
+        for (const s of SCENES) {
+          if (t >= s.start && t < s.end) return s;
+        }
+        return SCENES[SCENES.length - 1];
+      }
+
+      function drawFittedText(ctx, text, x, y, maxW, fontTpl, color, align = 'left') {
+        let sz = fontTpl.size;
+        ctx.save();
+        ctx.textAlign = align;
+        ctx.fillStyle = color;
+        ctx.font = `${fontTpl.weight} ${sz}px ${fontTpl.family}`;
+        while (ctx.measureText(text).width > maxW && sz > 10.5) {
+          sz -= 0.5;
+          ctx.font = `${fontTpl.weight} ${sz}px ${fontTpl.family}`;
+        }
+        ctx.fillText(text, x, y, maxW);
+        ctx.restore();
+      }
+
+      function drawBackgroundAndHUD(ctx, t, scene) {
+        ctx.fillStyle = PAL.bgCanvas;
+        ctx.fillRect(0, 0, W, H);
+
+        ctx.fillStyle = 'rgba(24, 24, 27, 0.055)';
+        for (let gx = 48; gx < W; gx += 48) {
+          for (let gy = 98; gy < 960; gy += 48) {
+            ctx.fillRect(gx, gy, 1.5, 1.5);
+          }
+        }
+
+        ctx.fillStyle = PAL.surface;
+        ctx.fillRect(0, 0, W, 82);
+        ctx.strokeStyle = PAL.hairline;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 82);
+        ctx.lineTo(W, 82);
+        ctx.stroke();
+
+        ctx.fillStyle = PAL.ink;
+        roundRect(ctx, 28, 18, 44, 44, 10);
+        ctx.fill();
+        ctx.fillStyle = PAL.surface;
+        ctx.font = `800 19px ${FONT_SANS}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('TF', 50, 41);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PAL.ink;
+        ctx.font = `800 23px ${FONT_SANS}`;
+        ctx.fillText('Transformer 架构动态数据流与公式演变精讲', 86, 31);
+        ctx.fillStyle = PAL.stone;
+        ctx.font = `600 14px ${FONT_MONO}`;
+        ctx.fillText('中译英全链路：我 喜欢 猫  ➔  I like cats   ·   12 架构节点逐一透视', 86, 56);
+
+        let px = 885;
+        PHASES.forEach((label, idx) => {
+          const pw = 180;
+          const isCur = scene.phase === idx;
+          const isDone = scene.phase > idx;
+          ctx.save();
+          if (isCur) {
+            ctx.fillStyle = PAL.ink;
+            ctx.strokeStyle = PAL.ink;
+          } else if (isDone) {
+            ctx.fillStyle = PAL.sageSoft;
+            ctx.strokeStyle = 'rgba(21, 128, 61, 0.35)';
+          } else {
+            ctx.fillStyle = PAL.surfaceAlt;
+            ctx.strokeStyle = PAL.hairline;
+          }
+          roundRect(ctx, px, 21, pw, 38, 19);
+          ctx.fill();
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+
+          ctx.fillStyle = isCur ? '#ffffff' : isDone ? PAL.sage : PAL.stone;
+          ctx.font = `700 13.5px ${FONT_SANS}`;
+          ctx.textAlign = 'center';
+          ctx.fillText(label, px + pw / 2, 41);
+          ctx.restore();
+          px += pw + 10;
+        });
+
+        // Show Speed badge if non-1x inside canvas HUD
+        if (playbackRate !== 1.0 && !document.body.classList.contains('capture-mode')) {
+          ctx.save();
+          ctx.fillStyle = playbackRate < 1 ? PAL.ochreSoft : PAL.cobaltSoft;
+          ctx.strokeStyle = playbackRate < 1 ? PAL.ochre : PAL.cobalt;
+          roundRect(ctx, 1660, 22, 66, 36, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.fillStyle = playbackRate < 1 ? PAL.ochre : PAL.cobalt;
+          ctx.font = `800 14px ${FONT_MONO}`;
+          ctx.fillText(`${playbackRate}x`, 1693, 41);
+          ctx.restore();
+        }
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = PAL.cobalt;
+        ctx.font = `800 20px ${FONT_MONO}`;
+        ctx.fillText(`${t.toFixed(1).padStart(4, '0')}s / ${DURATION.toFixed(1)}s`, 1890, 41);
+
+        const prog = clamp01(t / DURATION);
+        ctx.fillStyle = PAL.hairline;
+        ctx.fillRect(0, 79, W, 3.5);
+        ctx.fillStyle = PAL.cobalt;
+        ctx.fillRect(0, 79, W * prog, 3.5);
+        ctx.textAlign = 'left';
+      }
+
+      // Draw core Dual-Tower scene inside its own world space (28..1244, 98..948)
+      function drawDualTowerContents(ctx, t, scene) {
+        const localT = clamp01((t - scene.start) / (scene.end - scene.start));
+        const sid = scene.id;
+        const encActive = sid >= 2 && sid <= 5;
+        const decActive = sid >= 7 && sid <= 10;
+
+        // Encoder Enclosure (x: 136..550, y: 174..678)
+        ctx.save();
+        ctx.fillStyle = encActive ? 'rgba(30, 64, 175, 0.035)' : 'rgba(244, 240, 234, 0.45)';
+        ctx.strokeStyle = encActive ? 'rgba(30, 64, 175, 0.50)' : PAL.borderStrong;
+        ctx.lineWidth = encActive ? 2.0 : 1.2;
+        ctx.setLineDash([7, 5]);
+        roundRect(ctx, 136, 174, 414, 504, 14);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PAL.cobalt;
+        ctx.font = `800 15px ${FONT_MONO}`;
+        ctx.fillText('ENCODER × N (N=6)  ·  中文全局编码塔', 142, 146);
+
+        if (sid >= 2 && sid <= 5) {
+          const lNum = Math.min(6, Math.max(1, Math.floor(localT * 6) + 1));
+          ctx.save();
+          ctx.fillStyle = PAL.cobaltSoft;
+          ctx.strokeStyle = PAL.cobalt;
+          ctx.lineWidth = 1.4;
+          roundRect(ctx, 476, 133, 74, 25, 12);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.fillStyle = PAL.cobalt;
+          ctx.font = `800 12.5px ${FONT_MONO}`;
+          ctx.fillText(`Layer ${lNum}/6`, 513, 146);
+          ctx.restore();
+        }
+
+        // Decoder Enclosure (x: 722..1148, y: 300..806)
+        ctx.save();
+        ctx.fillStyle = decActive ? 'rgba(91, 75, 138, 0.035)' : 'rgba(244, 240, 234, 0.45)';
+        ctx.strokeStyle = decActive ? 'rgba(91, 75, 138, 0.50)' : PAL.borderStrong;
+        ctx.lineWidth = decActive ? 2.0 : 1.2;
+        ctx.setLineDash([7, 5]);
+        roundRect(ctx, 722, 300, 426, 506, 14);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PAL.plum;
+        ctx.font = `800 15px ${FONT_MONO}`;
+        ctx.fillText('DECODER × N (N=6)  ·  英文生成塔', 722, 146);
+
+        if (sid >= 6) {
+          ctx.save();
+          ctx.fillStyle = PAL.plumSoft;
+          ctx.strokeStyle = PAL.plum;
+          ctx.lineWidth = 1.4;
+          roundRect(ctx, 1026, 133, 100, 25, 12);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.fillStyle = PAL.plum;
+          ctx.font = `800 12.5px ${FONT_MONO}`;
+          ctx.fillText('t=3 → "cats"', 1076, 146);
+          ctx.restore();
+        }
+
+        // Encoder Main Vertical Wires
+        drawPolyWire(ctx, [{x:342,y:855},{x:342,y:819}], PAL.cobalt,  sid === 1, sid > 1, t, true, sid === 1 ? 'E_cn[3,4]' : null);
+        drawPolyWire(ctx, [{x:342,y:753},{x:342,y:675}], PAL.teal,    sid === 2, sid > 2, t, true, sid === 2 ? 'X+PE → QKV' : null);
+        drawPolyWire(ctx, [{x:342,y:597},{x:342,y:541}], PAL.ochre,   sid === 3, sid > 3, t, true, null);
+        drawPolyWire(ctx, [{x:342,y:475},{x:342,y:413}], PAL.crimson, sid === 4, sid > 4, t, true, sid === 4 ? 'LN_out' : null);
+        drawPolyWire(ctx, [{x:342,y:347},{x:342,y:283}], PAL.sage,    sid === 5, sid > 5, t, true, null);
+
+        // Encoder Residual Highway #1 (MHA -> LN)
+        const res1Pts = [{x:342,y:712}, {x:84,y:712}, {x:84,y:508}, {x:160,y:508}];
+        drawPolyWire(ctx, res1Pts, PAL.ochre, sid === 3, sid > 3, t, true, null);
+        drawAddJunction(ctx, 160, 508, sid === 3, PAL.ochre);
+
+        // Encoder Residual Highway #2 (FFN -> H_enc)
+        const res2Pts = [{x:342,y:444}, {x:104,y:444}, {x:104,y:244}, {x:160,y:244}];
+        drawPolyWire(ctx, res2Pts, PAL.ochre, sid === 5 || sid === 4, sid > 5, t, true, sid === 5 ? '+x_ffn' : null);
+        drawAddJunction(ctx, 160, 244, sid === 5, PAL.sage);
+
+        ctx.save();
+        ctx.translate(56, 598);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillStyle = (sid === 3 || sid === 5) ? PAL.ochre : PAL.stone;
+        ctx.font = `800 13.5px ${FONT_SANS}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('Encoder 双残差直通高速路 (+x)', 0, 0);
+        ctx.restore();
+
+        // Decoder Main Vertical Wires
+        drawPolyWire(ctx, [{x:930,y:855},{x:930,y:784}], PAL.crimson, sid === 7, sid > 7, t, true, sid === 7 ? 'Y_<3 + PE' : null);
+        drawPolyWire(ctx, [{x:930,y:708},{x:930,y:652}], PAL.ochre,   sid === 8, sid > 8, t, true, null);
+        drawPolyWire(ctx, [{x:930,y:588},{x:930,y:523}], PAL.plum,    sid === 9, sid > 9, t, true, sid === 9 ? 'Q_dec' : null);
+        drawPolyWire(ctx, [{x:930,y:445},{x:930,y:390}], PAL.crimson, sid === 10, sid > 10, t, true, null);
+        drawPolyWire(ctx, [{x:930,y:322},{x:930,y:265}], PAL.sage,    sid === 11, false, t, true, sid === 11 ? 'H_final' : null);
+
+        // Decoder Inner Residual Highways
+        const decRes1Pts = [{x:930,y:816}, {x:1130,y:816}, {x:1130,y:620}, {x:1112,y:620}];
+        drawPolyWire(ctx, decRes1Pts, PAL.ochre, sid === 8, sid > 8, t, true, null);
+        drawAddJunction(ctx, 1112, 620, sid === 8, PAL.ochre);
+
+        const decRes2Pts = [{x:930,y:556}, {x:1130,y:556}, {x:1130,y:356}, {x:1112,y:356}];
+        drawPolyWire(ctx, decRes2Pts, PAL.ochre, sid === 10, sid > 10, t, true, null);
+        drawAddJunction(ctx, 1112, 356, sid === 10, PAL.crimson);
+
+        // Cross-Attention Memory Bridge (H_enc -> dec_cross)
+        const bridgeActive = sid === 9 || sid === 5;
+        const bridgePassed = sid > 9;
+        const p0 = {x: 524, y: 244};
+        const p1 = {x: 668, y: 244};
+        const p2 = {x: 604, y: 484};
+        const p3 = {x: 748, y: 484};
+        if (bridgeActive) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(91, 75, 138, 0.14)';
+          ctx.lineWidth = 11;
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.save();
+        ctx.strokeStyle = bridgeActive ? PAL.plum : bridgePassed ? PAL.sage : '#CFC7BA';
+        ctx.lineWidth = bridgeActive ? 3.8 : 2.0;
+        if (bridgeActive) {
+          ctx.setLineDash([10, 6]);
+          ctx.lineDashOffset = -t * 98;
+        } else {
+          ctx.setLineDash([5, 5]);
+        }
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.bezierCurveTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+        ctx.stroke();
+        ctx.restore();
+        drawArrowHead(ctx, p3.x, p3.y, 0, bridgeActive ? PAL.plum : bridgePassed ? PAL.sage : '#ABA294', 11);
+        if (bridgeActive) {
+          drawSignalBeadsOnBezier(ctx, p0, p1, p2, p3, t, PAL.plum, 5, 0.72);
+        }
+
+        // Dynamic Bridge Card (x: 568..704, y: 332..392)
+        ctx.save();
+        ctx.fillStyle = bridgeActive ? PAL.plumSoft : PAL.surface;
+        ctx.strokeStyle = bridgeActive ? PAL.plum : PAL.borderStrong;
+        ctx.lineWidth = bridgeActive ? 2.2 : 1.4;
+        roundRect(ctx, 568, 332, 136, 60, 10);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = bridgeActive ? PAL.plum : PAL.graphite;
+        ctx.font = `800 15px ${FONT_MONO}`;
+        ctx.fillText('K_enc, V_enc', 636, 352);
+        ctx.font = `700 12.5px ${FONT_SANS}`;
+        ctx.fillStyle = sid === 9 ? PAL.plum : PAL.stone;
+        ctx.fillText(sid === 9 ? '80% 锁定“猫”' : sid === 5 ? '跨塔记忆分发' : '跨塔记忆注入', 636, 374);
+        ctx.restore();
+
+        // Outer Autoregressive Return Loop
+        const loopActive = sid === 11 || sid === 6;
+        const loopPts = [{x: 1112, y: 226}, {x: 1170, y: 226}, {x: 1170, y: 888}, {x: 1112, y: 888}];
+        drawPolyWire(ctx, loopPts, PAL.sage, loopActive, false, t, true, null);
+        ctx.save();
+        ctx.translate(1222, 555);
+        ctx.rotate(Math.PI / 2);
+        ctx.fillStyle = loopActive ? PAL.sage : PAL.stone;
+        ctx.font = `800 13.5px ${FONT_SANS}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('自回归闭环回传 (Shifted Right · 拼入下步前缀)', 0, 0);
+        ctx.restore();
+
+        if (sid === 11) {
+          const ltLoop = clamp01((localT - 0.35) / 0.58);
+          const pt = drawPolyPoint(loopPts, ltLoop);
+          ctx.save();
+          ctx.fillStyle = PAL.sage;
+          roundRect(ctx, pt.x - 39, pt.y - 16, 78, 32, 16);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = `800 13.5px ${FONT_MONO}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('"cats"66%', pt.x, pt.y + 0.5);
+          ctx.restore();
+        }
+
+        if (sid === 0) {
+          ctx.save();
+          ctx.fillStyle = PAL.cobaltSoft;
+          ctx.strokeStyle = PAL.cobalt;
+          ctx.lineWidth = 1.6;
+          roundRect(ctx, 228, 826, 228, 24, 12);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.fillStyle = PAL.cobalt;
+          ctx.font = `800 12.5px ${FONT_MONO}`;
+          ctx.fillText('输入: ["我", "喜欢", "猫"]', 342, 838);
+          ctx.restore();
+        }
+
+        // Draw All 12 Nodes
+        const activeIdx = NODE_ORDER.indexOf(scene.nodeId);
+        NODE_ORDER.forEach((key, order) => {
+          const n = NODES[key];
+          const isActive = key === scene.nodeId;
+          const isPassed = !isActive && order < activeIdx;
+          const rx = n.x - n.w / 2;
+          const ry = n.y - n.h / 2;
+
+          ctx.save();
+          if (isActive) {
+            // Subtle breathing halo in editorial ink tint
+            const pulse = 0.5 + 0.5 * Math.sin(t * 5.0);
+            ctx.strokeStyle = hexToRgba(n.color, 0.20 + pulse * 0.14);
+            ctx.lineWidth = 7;
+            roundRect(ctx, rx - 3, ry - 3, n.w + 6, n.h + 6, 13);
+            ctx.stroke();
+
+            ctx.fillStyle = n.soft;
+            ctx.strokeStyle = n.color;
+            ctx.lineWidth = 2.8;
+          } else if (isPassed) {
+            ctx.fillStyle = PAL.sageSoft;
+            ctx.strokeStyle = 'rgba(21, 128, 61, 0.45)';
+            ctx.lineWidth = 1.4;
+          } else {
+            ctx.fillStyle = PAL.surface;
+            ctx.strokeStyle = PAL.hairline;
+            ctx.lineWidth = 1.3;
+          }
+          roundRect(ctx, rx, ry, n.w, n.h, 11);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = isActive ? n.color : (isPassed ? PAL.sage : '#CFC7BA');
+          ctx.beginPath();
+          ctx.arc(rx + 18, n.y, 5.8, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = isActive ? PAL.ink : (isPassed ? PAL.graphite : PAL.stone);
+          ctx.font = `800 16px ${FONT_SANS}`;
+          ctx.fillText(n.title, rx + 33, n.y - 10, n.w - 44);
+
+          ctx.fillStyle = isActive ? n.color : PAL.stone;
+          ctx.font = `700 12.6px ${FONT_MONO}`;
+          ctx.fillText(isActive ? scene.nodeLiveTag : n.sub, rx + 33, n.y + 13, n.w - 44);
+          ctx.restore();
+        });
+      }
+
+      function drawDualTowerDiagram(ctx, t, scene) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(24, 24, 27, 0.05)';
+        ctx.shadowBlur = 18;
+        ctx.shadowOffsetY = 4;
+        ctx.fillStyle = PAL.surface;
+        roundRect(ctx, 28, 98, 1216, 850, 16);
+        ctx.fill();
+        ctx.restore();
+        ctx.strokeStyle = PAL.hairline;
+        ctx.lineWidth = 1.5;
+        roundRect(ctx, 28, 98, 1216, 850, 16);
+        ctx.stroke();
+
+        drawDualTowerContents(ctx, t, scene);
+      }
+
+      function getSmoothCameraForTime(t, scene) {
+        const localT = clamp01((t - scene.start) / (scene.end - scene.start));
+        const prevScene = SCENES[Math.max(0, scene.id - 1)];
+        const panP = easeInOut(clamp01(localT / 0.18));
+        const rawX = lerp(prevScene.cam.x, scene.cam.x, panP);
+        const rawY = lerp(prevScene.cam.y, scene.cam.y, panP);
+        return { x: rawX, y: rawY, scale: 1.34 };
+      }
+
+      function drawZoomedFlowView(ctx, t, scene) {
+        const localT = clamp01((t - scene.start) / (scene.end - scene.start));
+        const vx = 28, vy = 96, vw = 1390, vh = 958;
+
+        // Left Massive Vector-Zoomed Flow Viewport
+        ctx.save();
+        ctx.shadowColor = 'rgba(24, 24, 27, 0.05)';
+        ctx.shadowBlur = 18;
+        ctx.shadowOffsetY = 4;
+        ctx.fillStyle = PAL.surface;
+        roundRect(ctx, vx, vy, vw, vh, 16);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        roundRect(ctx, vx, vy, vw, vh, 16);
+        ctx.clip();
+
+        const cam = getSmoothCameraForTime(t, scene);
+        const worldW = vw / cam.scale;
+        const worldH = vh / cam.scale;
+        const clampedCX = Math.max(28 + worldW / 2, Math.min(1244 - worldW / 2, cam.x));
+        const clampedCY = Math.max(98 + worldH / 2, Math.min(948 - worldH / 2, cam.y));
+
+        ctx.translate(vx + vw / 2, vy + vh / 2);
+        ctx.scale(cam.scale, cam.scale);
+        ctx.translate(-clampedCX, -clampedCY);
+
+        // Subtle architectural paper dots inside zoomed world
+        ctx.fillStyle = PAL.surface;
+        ctx.fillRect(28, 98, 1216, 850);
+        drawDualTowerContents(ctx, t, scene);
+        ctx.restore();
+
+        // Viewport border & Zoom Mode Badge
+        ctx.save();
+        ctx.strokeStyle = PAL.cobalt;
+        ctx.lineWidth = 2.0;
+        roundRect(ctx, vx, vy, vw, vh, 16);
+        ctx.stroke();
+
+        ctx.fillStyle = PAL.ink;
+        roundRect(ctx, vx + 16, vy + 14, 306, 30, 15);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 12.5px ${FONT_SANS}`;
+        ctx.fillText(`🔎 放大架构流模式 (${cam.scale.toFixed(2)}× · 镜头平滑跟随)`, vx + 169, vy + 30);
+        ctx.restore();
+
+        // Right Compact Sidebar (px: 1434..1892, w: 458)
+        ctx.save();
+        ctx.textAlign = 'left';
+        const sx = 1434, sw = 458;
+
+        // Card 1: Node Title & Intent (y: 96..256)
+        ctx.fillStyle = PAL.surface;
+        ctx.strokeStyle = PAL.hairline;
+        ctx.lineWidth = 1.5;
+        roundRect(ctx, sx, 96, sw, 160, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        drawFittedText(ctx, scene.title, sx + 20, 126, sw - 40, { weight: 800, size: 17.5, family: FONT_SANS }, PAL.ink);
+        ctx.fillStyle = PAL.cobaltSoft;
+        ctx.strokeStyle = 'rgba(30, 64, 175, 0.32)';
+        roundRect(ctx, sx + 20, 146, sw - 40, 28, 6);
+        ctx.fill();
+        ctx.stroke();
+        drawFittedText(ctx, scene.shape, sx + 32, 161, sw - 64, { weight: 700, size: 13, family: FONT_MONO }, PAL.cobalt);
+        drawFittedText(ctx, '设计意图：' + scene.why, sx + 20, 198, sw - 40, { weight: 600, size: 13.5, family: FONT_SANS }, PAL.ochre);
+        drawFittedText(ctx, `节点 ${String(scene.id+1).padStart(2,'0')}/12 · ${scene.wirePacket}`, sx + 20, 230, sw - 40, { weight: 700, size: 13, family: FONT_MONO }, PAL.sage);
+
+        // Card 2: Formula Value Evolution Stacked Stages (y: 270..896, h: 626)
+        const fy = 270, fh = 626;
+        ctx.fillStyle = PAL.surface;
+        ctx.strokeStyle = PAL.hairline;
+        roundRect(ctx, sx, fy, sw, fh, 14);
+        ctx.fill();
+        ctx.stroke();
+
+        const evo = scene.getEvolution(localT);
+        ctx.fillStyle = PAL.cobalt;
+        ctx.font = `800 15.5px ${FONT_SANS}`;
+        ctx.fillText('实时公式值逐步演变', sx + 20, fy + 28);
+
+        // Canonical formula box
+        ctx.fillStyle = PAL.surfaceAlt;
+        ctx.strokeStyle = PAL.borderStrong;
+        roundRect(ctx, sx + 18, fy + 48, sw - 36, 56, 9);
+        ctx.fill();
+        ctx.stroke();
+        drawFittedText(ctx, scene.formulaEq, sx + 30, fy + 76, sw - 60, { weight: 700, size: 13.5, family: FONT_MONO }, PAL.ink);
+
+        // Render ALL formula sub-stages vertically cleanly
+        let syCursor = fy + 118;
+        scene.allStageLines.forEach((stLine, idx) => {
+          const isCur = idx === evo.stageIdx;
+          const isDone = idx < evo.stageIdx;
+          const boxH = 74;
+          ctx.fillStyle = isCur ? PAL.cobaltSoft : isDone ? PAL.sageSoft : PAL.bgCanvas;
+          ctx.strokeStyle = isCur ? PAL.cobalt : isDone ? 'rgba(21,128,61,0.4)' : PAL.hairline;
+          ctx.lineWidth = isCur ? 2.0 : 1.2;
+          roundRect(ctx, sx + 18, syCursor, sw - 36, boxH, 9);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = isCur ? PAL.cobalt : isDone ? PAL.sage : PAL.stone;
+          ctx.font = `800 12.5px ${FONT_SANS}`;
+          ctx.fillText(isCur ? `▶ 正在计算：阶段 ${idx+1}` : isDone ? `✓ 已完成：阶段 ${idx+1}` : `○ 待推演：阶段 ${idx+1}`, sx + 30, syCursor + 22);
+          drawFittedText(ctx, stLine, sx + 30, syCursor + 50, sw - 60, { weight: isCur ? 800 : 600, size: 13, family: FONT_MONO }, PAL.ink);
+          syCursor += boxH + 10;
+        });
+
+        // Live Real-Time Substitution Banner at Bottom of Card 2
+        ctx.fillStyle = PAL.ink;
+        roundRect(ctx, sx + 18, fy + fh - 108, sw - 36, 90, 10);
+        ctx.fill();
+        ctx.fillStyle = '#93c5fd';
+        ctx.font = `700 12.5px ${FONT_SANS}`;
+        ctx.fillText('当前实时瞬时值：', sx + 30, fy + fh - 84);
+        drawFittedText(ctx, evo.stepText, sx + 30, fy + fh - 56, sw - 60, { weight: 700, size: 13, family: FONT_MONO }, '#ffffff');
+        drawFittedText(ctx, evo.outText, sx + 30, fy + fh - 32, sw - 60, { weight: 700, size: 12.5, family: FONT_MONO }, '#86efac');
+
+        // Card 3: Narration Subtitle Box (y: 910..1054, h: 144)
+        ctx.fillStyle = PAL.surface;
+        ctx.strokeStyle = PAL.hairline;
+        roundRect(ctx, sx, 910, sw, 144, 14);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = PAL.ink;
+        roundRect(ctx, sx, 910, 6, 144, 3);
+        ctx.fill();
+
+        // Wrap Chinese + ASCII subtitle cleanly by measured width inside 414px
+        ctx.fillStyle = PAL.stone;
+        ctx.font = `700 12.5px ${FONT_SANS}`;
+        ctx.fillText('语音/流程旁白：', sx + 22, 932);
+        ctx.fillStyle = PAL.ink;
+        ctx.font = `700 15px ${FONT_SANS}`;
+        const lines = [];
+        let cur = '';
+        for (const ch of scene.subtitle) {
+          if (ctx.measureText(cur + ch).width > sw - 46 && cur.length > 0) {
+            lines.push(cur);
+            cur = ch;
+          } else {
+            cur += ch;
+          }
+        }
+        if (cur) lines.push(cur);
+        lines.slice(0, 4).forEach((ln, li) => {
+          ctx.fillText(ln, sx + 22, 958 + li * 24, sw - 44);
+        });
+        ctx.restore();
+      }
+
+      function drawVectorBars(ctx, x, y, w, vec, color, label, animP = 1, maxAbs = 2.0) {
+        ctx.save();
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PAL.graphite;
+        ctx.font = `700 14.5px ${FONT_MONO}`;
+        ctx.fillText(label, x, y, w);
+
+        const cw = (w - 18) / vec.length;
+        vec.forEach((v, i) => {
+          const cx = x + i * (cw + 6);
+          const cy = y + 12;
+          const val = v * animP;
+          const mag = clamp01(Math.abs(val) / maxAbs);
+          ctx.fillStyle = val >= 0
+            ? `rgba(30, 64, 175, ${0.06 + mag * 0.16})`
+            : `rgba(185, 28, 28, ${0.06 + mag * 0.16})`;
+          ctx.strokeStyle = val >= 0 ? 'rgba(30, 64, 175, 0.35)' : 'rgba(185, 28, 28, 0.35)';
+          ctx.lineWidth = 1.4;
+          roundRect(ctx, cx, cy, cw, 46, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = PAL.ink;
+          ctx.textAlign = 'center';
+          ctx.font = `800 17px ${FONT_MONO}`;
+          ctx.fillText(val.toFixed(2), cx + cw / 2, cy + 25);
+        });
+        ctx.restore();
+      }
+
+      function drawFormulaEvolutionCard(ctx, px, fy, pw, scene, localT) {
+        const evo = scene.getEvolution(localT);
+        const cardH = 216;
+
+        ctx.fillStyle = PAL.surfaceAlt;
+        ctx.strokeStyle = PAL.borderStrong;
+        ctx.lineWidth = 1.4;
+        roundRect(ctx, px + 22, fy, pw - 44, cardH, 12);
+        ctx.fill();
+        ctx.stroke();
+
+        const numStages = scene.stages.length;
+        const pillW = numStages === 4 ? 58 : 70;
+        const gap = 4;
+        let sx = px + pw - 34 - (numStages * pillW + (numStages - 1) * gap);
+
+        drawFittedText(ctx, scene.formulaTitle, px + 36, fy + 22, sx - (px + 36) - 10, { weight: 800, size: 13.5, family: FONT_SANS }, PAL.cobalt);
+
+        scene.stages.forEach((lbl, idx) => {
+          const isCur = idx === evo.stageIdx;
+          const isDone = idx < evo.stageIdx;
+          ctx.save();
+          ctx.fillStyle = isCur ? PAL.ink : isDone ? PAL.sageSoft : PAL.surface;
+          ctx.strokeStyle = isCur ? PAL.ink : isDone ? PAL.sage : PAL.hairline;
+          ctx.lineWidth = 1.2;
+          roundRect(ctx, sx, fy + 10, pillW, 24, 12);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = isCur ? '#ffffff' : isDone ? PAL.sage : PAL.stone;
+          ctx.font = `700 10.5px ${FONT_SANS}`;
+          ctx.fillText((idx + 1) + ' ' + lbl, sx + pillW / 2, fy + 22.5, pillW - 6);
+          ctx.restore();
+          sx += pillW + gap;
+        });
+
+        const innerW = pw - 68;
+        const innerX = px + 34;
+
+        ctx.fillStyle = PAL.surface;
+        ctx.strokeStyle = PAL.hairline;
+        ctx.lineWidth = 1.2;
+        roundRect(ctx, innerX, fy + 40, innerW, 38, 8);
+        ctx.fill();
+        ctx.stroke();
+        drawFittedText(ctx, scene.formulaEq, innerX + 12, fy + 60, innerW - 24, { weight: 700, size: 13.5, family: FONT_MONO }, PAL.ink);
+
+        ctx.fillStyle = PAL.cobaltSoft;
+        ctx.strokeStyle = 'rgba(30, 64, 175, 0.35)';
+        ctx.lineWidth = 1.4;
+        roundRect(ctx, innerX, fy + 86, innerW, 56, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = PAL.cobalt;
+        roundRect(ctx, innerX, fy + 86, 5, 56, 3);
+        ctx.fill();
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = PAL.cobalt;
+        ctx.font = `800 11.5px ${FONT_SANS}`;
+        ctx.fillText(`当前演变阶段 (${evo.stageIdx + 1}/${numStages}) · 数值代入过程`, innerX + 14, fy + 102);
+        drawFittedText(ctx, evo.stepText, innerX + 14, fy + 126, innerW - 24, { weight: 800, size: 13.5, family: FONT_MONO }, PAL.ink);
+
+        const isFinalStage = evo.stageIdx === numStages - 1;
+        ctx.fillStyle = isFinalStage ? PAL.sageSoft : PAL.surface;
+        ctx.strokeStyle = isFinalStage ? 'rgba(21, 128, 61, 0.45)' : PAL.hairline;
+        ctx.lineWidth = 1.3;
+        roundRect(ctx, innerX, fy + 150, innerW, 52, 8);
+        ctx.fill();
+        ctx.stroke();
+        drawFittedText(ctx, evo.outText, innerX + 12, fy + 176, innerW - 24, { weight: 800, size: 13.5, family: FONT_MONO }, isFinalStage ? PAL.sage : PAL.graphite);
+      }
+
+      // Split-View Right Microscope Panel (x: 1260..1892, vw: 584)
+      function drawRightMicroscope(ctx, t, scene) {
+        const px = 1260, py = 98, pw = 632, ph = 850;
+
+        ctx.save();
+        ctx.shadowColor = 'rgba(24, 24, 27, 0.05)';
+        ctx.shadowBlur = 18;
+        ctx.shadowOffsetY = 4;
+        ctx.fillStyle = PAL.surface;
+        roundRect(ctx, px, py, pw, ph, 16);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.strokeStyle = PAL.hairline;
+        ctx.lineWidth = 1.5;
+        roundRect(ctx, px, py, pw, ph, 16);
+        ctx.stroke();
+
+        ctx.fillStyle = PAL.surfaceAlt;
+        roundRect(ctx, px + 1, py + 1, pw - 2, 118, 15);
+        ctx.fill();
+        ctx.strokeStyle = PAL.hairline;
+        ctx.beginPath();
+        ctx.moveTo(px, py + 119);
+        ctx.lineTo(px + pw, py + 119);
+        ctx.stroke();
+
+        ctx.textAlign = 'left';
+        drawFittedText(ctx, scene.title, px + 22, py + 30, pw - 44, { weight: 800, size: 19.5, family: FONT_SANS }, PAL.ink);
+
+        ctx.font = `700 12.5px ${FONT_MONO}`;
+        const shapeW = Math.min(pw - 150, Math.ceil(ctx.measureText(scene.shape).width) + 20);
+        ctx.fillStyle = PAL.cobaltSoft;
+        ctx.strokeStyle = 'rgba(30, 64, 175, 0.32)';
+        ctx.lineWidth = 1.2;
+        roundRect(ctx, px + 22, py + 48, shapeW, 26, 6);
+        ctx.fill();
+        ctx.stroke();
+        drawFittedText(ctx, scene.shape, px + 32, py + 62, shapeW - 20, { weight: 700, size: 12.5, family: FONT_MONO }, PAL.cobalt);
+
+        ctx.fillStyle = PAL.ink;
+        roundRect(ctx, px + pw - 114, py + 48, 92, 26, 6);
+        ctx.fill();
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `700 12px ${FONT_MONO}`;
+        ctx.fillText(`节点 ${String(scene.id + 1).padStart(2,'0')}/12`, px + pw - 68, py + 62);
+
+        ctx.textAlign = 'left';
+        drawFittedText(ctx, '设计意图：' + scene.why, px + 22, py + 96, pw - 44, { weight: 700, size: 13.5, family: FONT_SANS }, PAL.ochre);
+
+        const localT = clamp01((t - scene.start) / (scene.end - scene.start));
+        const vx = px + 24, vy = py + 136, vw = pw - 48; // vw = 584
+
+        if (scene.id === 0) {
+          const p1 = easeOutCubic(clamp01(localT * 3.0));
+          const scaleP = easeInOut(clamp01((localT - 0.25) / 0.45));
+          const factor = lerp(1.0, 2.0, scaleP);
+
+          const toks = [
+            { ch: '我', id: 'ID: 101', en: '→ I' },
+            { ch: '喜欢', id: 'ID: 102', en: '→ like' },
+            { ch: '猫', id: 'ID: 103', en: '→ cats' }
+          ];
+          ctx.fillStyle = PAL.graphite;
+          ctx.font = `700 15.5px ${FONT_SANS}`;
+          ctx.fillText('中文原句离散分词与词表矩阵 W_E 查表：', vx, vy + 10);
+
+          const cardW = 184, stepX = 200;
+          toks.forEach((tk, idx) => {
+            const tx = vx + idx * stepX, ty = vy + 30;
+            ctx.fillStyle = idx === 1 ? PAL.cobaltSoft : PAL.surfaceAlt;
+            ctx.strokeStyle = idx === 1 ? PAL.cobalt : PAL.borderStrong;
+            ctx.lineWidth = idx === 1 ? 2.0 : 1.2;
+            roundRect(ctx, tx, ty, cardW, 86, 10);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.textAlign = 'center';
+            ctx.fillStyle = PAL.ink;
+            ctx.font = `800 25px ${FONT_SANS}`;
+            ctx.fillText(tk.ch, tx + cardW / 2, ty + 28);
+            ctx.fillStyle = idx === 1 ? PAL.cobalt : PAL.stone;
+            ctx.font = `700 13px ${FONT_MONO}`;
+            ctx.fillText(`${tk.id}   ${tk.en}`, tx + cardW / 2, ty + 62);
+          });
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = PAL.ochre;
+          ctx.font = `800 18.5px ${FONT_MONO}`;
+          ctx.fillText(`实时缩放因子: × √d_model = × ${factor.toFixed(2)}`, vx, vy + 150);
+
+          drawVectorBars(ctx, vx, vy + 180, vw, [0.10, 0.25, -0.05, 0.40], PAL.stone, '原始词嵌入 W_E[102] (“喜欢”):', p1, 1.0);
+          drawVectorBars(ctx, vx, vy + 276, vw, [0.10*factor, 0.25*factor, -0.05*factor, 0.40*factor], PAL.cobalt, `动态放大后词向量 (× ${factor.toFixed(2)}):`, 1, 1.0);
+
+          ctx.fillStyle = PAL.graphite;
+          ctx.font = `700 14.5px ${FONT_SANS}`;
+          ctx.fillText(`向量模长对比：原始 ||v|| = 0.48  ➔  实时 ||v|| = ${(0.48 * factor).toFixed(2)}`, vx, vy + 382);
+          ctx.fillStyle = PAL.surfaceAlt;
+          ctx.strokeStyle = PAL.hairline;
+          roundRect(ctx, vx, vy + 402, vw, 18, 9);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = PAL.cobalt;
+          roundRect(ctx, vx, vy + 402, vw * clamp01(0.32 * factor), 18, 9);
+          ctx.fill();
+
+        } else if (scene.id === 1) {
+          const mergeP = easeInOut(clamp01((localT - 0.30) / 0.45));
+          ctx.fillStyle = PAL.teal;
+          ctx.font = `700 15px ${FONT_SANS}`;
+          ctx.fillText('正余弦多频率时钟波（标定 “我=0, 喜欢=1, 猫=2”）：', vx, vy + 10);
+
+          ctx.fillStyle = PAL.bgCanvas;
+          ctx.strokeStyle = PAL.borderStrong;
+          roundRect(ctx, vx, vy + 28, vw, 134, 10);
+          ctx.fill();
+          ctx.stroke();
+
+          const waveY = vy + 100;
+          ctx.strokeStyle = PAL.hairline;
+          ctx.beginPath();
+          ctx.moveTo(vx + 12, waveY);
+          ctx.lineTo(vx + vw - 12, waveY);
+          ctx.stroke();
+
+          ctx.strokeStyle = PAL.cobalt;
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          for (let sx = 0; sx <= vw - 24; sx += 4) {
+            const sy = waveY - Math.sin(sx * 0.045 - t * 2.0) * 40;
+            if (sx === 0) ctx.moveTo(vx + 12 + sx, sy);
+            else ctx.lineTo(vx + 12 + sx, sy);
+          }
+          ctx.stroke();
+
+          ctx.strokeStyle = PAL.ochre;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          for (let sx = 0; sx <= vw - 24; sx += 4) {
+            const sy = waveY - Math.cos(sx * 0.012 - t * 0.9) * 34;
+            if (sx === 0) ctx.moveTo(vx + 12 + sx, sy);
+            else ctx.lineTo(vx + 12 + sx, sy);
+          }
+          ctx.stroke();
+
+          const cursorX = vx + 120 + clamp01(localT * 1.4) * 140;
+          ctx.save();
+          ctx.strokeStyle = PAL.teal;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(cursorX, vy + 36);
+          ctx.lineTo(cursorX, vy + 154);
+          ctx.stroke();
+          ctx.fillStyle = PAL.tealSoft;
+          ctx.strokeStyle = PAL.teal;
+          ctx.setLineDash([]);
+          roundRect(ctx, cursorX + 6, vy + 132, 92, 22, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = PAL.teal;
+          ctx.textAlign = 'center';
+          ctx.font = `800 11.5px ${FONT_MONO}`;
+          ctx.fillText('pos=1 "喜欢"', cursorX + 52, vy + 144);
+          ctx.restore();
+
+          ctx.fillStyle = PAL.cobalt;
+          ctx.font = `700 13px ${FONT_MONO}`;
+          ctx.fillText('— 高频波 sin(pos/1)', vx + 18, vy + 46);
+          ctx.fillStyle = PAL.ochre;
+          ctx.fillText('— 低频波 cos(pos/100)', vx + 186, vy + 46);
+
+          drawVectorBars(ctx, vx, vy + 182, vw, [0.20, 0.50, -0.10, 0.80], PAL.cobalt, '缩放词嵌入 (“喜欢”, pos=1):', 1, 2.0);
+          drawVectorBars(ctx, vx, vy + 274, vw, [0.84, 0.54, 0.01, 1.00], PAL.teal, '+ 正余弦位置编码 PE(1):', easeOutCubic(clamp01(localT * 3)), 2.0);
+          const resVec = [lerp(0.20,1.04,mergeP), lerp(0.50,1.04,mergeP), lerp(-0.10,-0.09,mergeP), lerp(0.80,1.80,mergeP)];
+          drawVectorBars(ctx, vx, vy + 366, vw, resVec, PAL.sage, '= 融合输入 X_in = X_embed + PE:', 1, 2.0);
+
+        } else if (scene.id === 2) {
+          const attnP = easeInOut(clamp01(localT * 2.2));
+          ctx.fillStyle = PAL.cobalt;
+          ctx.font = `700 15.5px ${FONT_SANS}`;
+          ctx.fillText('句内双向语义关联 + Multi-Head Attention 演进矩阵：', vx, vy + 10);
+
+          const words = [ { w: '我', x: vx + 96 }, { w: '喜欢', x: vx + 292 }, { w: '猫', x: vx + 488 } ];
+          const wy = vy + 124;
+          const links = [
+            { a: 0, b: 1, weight: '33%', thick: 3.4, col: PAL.cobalt },
+            { a: 1, b: 2, weight: '58%', thick: 5.2, col: PAL.plum },
+            { a: 0, b: 2, weight: '22%', thick: 2.2, col: PAL.stone }
+          ];
+          links.forEach((lk, i) => {
+            const x1 = words[lk.a].x, x2 = words[lk.b].x, archH = i === 2 ? 84 : 56;
+            ctx.save();
+            ctx.strokeStyle = lk.col;
+            ctx.lineWidth = lk.thick * attnP + 0.6;
+            ctx.beginPath();
+            ctx.moveTo(x1, wy - 20);
+            ctx.quadraticCurveTo((x1 + x2) / 2, wy - 20 - archH, x2, wy - 20);
+            ctx.stroke();
+            ctx.fillStyle = PAL.surface;
+            ctx.strokeStyle = lk.col;
+            roundRect(ctx, (x1 + x2)/2 - 24, wy - 20 - archH * 0.65 - 11, 48, 22, 6);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = lk.col;
+            ctx.font = `800 13px ${FONT_MONO}`;
+            ctx.textAlign = 'center';
+            ctx.fillText(lk.weight, (x1 + x2)/2, wy - 20 - archH * 0.65);
+            ctx.restore();
+          });
+          words.forEach(item => {
+            ctx.fillStyle = PAL.cobaltSoft;
+            ctx.strokeStyle = PAL.cobalt;
+            ctx.lineWidth = 1.6;
+            roundRect(ctx, item.x - 46, wy - 20, 92, 38, 9);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = PAL.ink;
+            ctx.textAlign = 'center';
+            ctx.font = `800 18.5px ${FONT_SANS}`;
+            ctx.fillText(item.w, item.x, wy);
+          });
+
+          const stageLbl = localT < 0.25 ? '① 原始点积 Q·Kᵀ' : localT < 0.50 ? '② 除以 √2 (1.414) 缩放' : localT < 0.75 ? '③ Softmax 行概率 %' : '④ A·V 加权 + Concat·W^O';
+          const mat = localT < 0.25
+            ? [[1.00, 0.00, 0.20], [0.00, 2.00, 1.50], [0.10, 1.20, 1.80]]
+            : localT < 0.50
+            ? [[0.71, 0.00, 0.14], [0.00, 1.41, 1.06], [0.07, 0.85, 1.27]]
+            : [[0.67, 0.33, 0.00], [0.20, 0.80, 0.00], [0.15, 0.33, 0.52]];
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = PAL.ochre;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText(`矩阵演进阶段：${stageLbl}`, vx, vy + 178);
+
+          const labels = ['我', '喜欢', '猫'];
+          const cellW = 156, cellH = 48, startX = vx + 78, startY = vy + 214;
+          labels.forEach((lb, i) => {
+            ctx.fillStyle = PAL.stone;
+            ctx.font = `700 13.5px ${FONT_SANS}`;
+            ctx.textAlign = 'center';
+            ctx.fillText(`K:${lb}`, startX + i * (cellW + 8) + cellW / 2, startY - 12);
+            ctx.textAlign = 'right';
+            ctx.fillText(`Q:${lb}`, startX - 10, startY + i * (cellH + 6) + cellH / 2);
+          });
+
+          for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+              const val = mat[r][c];
+              const cx = startX + c * (cellW + 8);
+              const cy = startY + r * (cellH + 6);
+              const alpha = clamp01(val / (localT < 0.5 ? 2.0 : 0.8));
+              ctx.fillStyle = `rgba(30, 64, 175, ${0.05 + alpha * 0.22})`;
+              ctx.strokeStyle = r === c ? PAL.cobalt : PAL.hairline;
+              roundRect(ctx, cx, cy, cellW, cellH, 8);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = PAL.ink;
+              ctx.textAlign = 'center';
+              ctx.font = `800 16.5px ${FONT_MONO}`;
+              ctx.fillText(localT >= 0.5 ? `${(val * 100).toFixed(0)}%` : val.toFixed(2), cx + cellW / 2, cy + cellH / 2 + 1);
+            }
+          }
+
+          ctx.fillStyle = PAL.cobaltSoft;
+          ctx.strokeStyle = PAL.cobalt;
+          roundRect(ctx, vx, vy + 394, vw, 44, 9);
+          ctx.fill();
+          ctx.stroke();
+          drawFittedText(ctx, 'Head1 [1.2,0.4] ∥ Head2 [0.1,2.5]  ×  W^O  =  [1.25, 1.65, 1.90, 2.70]', vx + vw / 2, vy + 416, vw - 24, { weight: 700, size: 13.5, family: FONT_MONO }, PAL.cobalt, 'center');
+
+        } else if (scene.id === 3) {
+          const normP = easeInOut(clamp01((localT - 0.22) / 0.45));
+          const affineP = easeInOut(clamp01((localT - 0.70) / 0.25));
+
+          ctx.fillStyle = PAL.ochre;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText('残差合流 + LayerNorm 数值拉平动态对比：', vx, vy + 10);
+
+          ctx.fillStyle = PAL.surfaceAlt;
+          ctx.strokeStyle = PAL.borderStrong;
+          roundRect(ctx, vx, vy + 28, vw, 52, 9);
+          ctx.fill();
+          ctx.stroke();
+          drawFittedText(ctx, '残差 x  ⊕  MHA(x)   ➔   x_add = [2.0, 6.0, 4.0, 12.0]   ➔   μ=6.00, σ=3.742', vx + vw / 2, vy + 54, vw - 24, { weight: 700, size: 13.5, family: FONT_MONO }, PAL.ink, 'center');
+
+          const rawLN = [2.0, 6.0, 4.0, 12.0];
+          const stdLN = [-1.069, 0.000, -0.535, 1.604];
+          const affLN = [-1.138, 1.000, -0.070, 4.208];
+          const cur = rawLN.map((v, i) => lerp(lerp(v, stdLN[i], normP), affLN[i], affineP));
+
+          const baseZ = vy + 258;
+          ctx.strokeStyle = PAL.borderStrong;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(vx, baseZ);
+          ctx.lineTo(vx + vw, baseZ);
+          ctx.stroke();
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = PAL.stone;
+          ctx.font = `600 12px ${FONT_MONO}`;
+          ctx.fillText('0 基准线', vx + 4, baseZ - 10);
+
+          cur.forEach((v, idx) => {
+            const bx = vx + 78 + idx * 124;
+            const bw = 74;
+            const pxH = (v / 12.0) * 140;
+            ctx.fillStyle = v < 0 ? 'rgba(185, 28, 28, 0.78)' : PAL.ochre;
+            if (pxH >= 0) roundRect(ctx, bx, baseZ - Math.max(4, pxH), bw, Math.max(4, pxH), 6);
+            else roundRect(ctx, bx, baseZ, bw, Math.max(4, Math.abs(pxH)), 6);
+            ctx.fill();
+
+            ctx.textAlign = 'center';
+            ctx.fillStyle = PAL.ink;
+            ctx.font = `800 15.5px ${FONT_MONO}`;
+            ctx.fillText(v.toFixed(2), bx + bw / 2, pxH >= 0 ? baseZ - Math.max(4, pxH) - 16 : baseZ + Math.max(4, Math.abs(pxH)) + 18);
+          });
+
+          const statTxt = localT < 0.25 ? '当前分布: 未归一化震荡态 (μ=6.00, σ=3.742)'
+                        : localT < 0.70 ? '正在零均值标准化: (x - 6.00) / 3.742'
+                        : '仿射稳定态完成 (γ=2.0, β=1.0): 准备输往 FFN!';
+          drawVectorBars(ctx, vx, vy + 336, vw, cur, PAL.ochre, statTxt, 1, 12.0);
+
+        } else if (scene.id === 4) {
+          const reluP = easeInOut(clamp01((localT - 0.34) / 0.30));
+          ctx.fillStyle = PAL.crimson;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText('FFN 升维扩宽 → ReLU 截断去噪 → 降维投影结构流：', vx, vy + 10);
+
+          const cols = [
+            { t: '1. 输入 x', v: '[1.0, -2.0]', active: localT < 0.34, col: PAL.ink },
+            { t: '2. 升维×W₁', v: '[0,-4,0.5,3]', active: localT < 0.34, col: PAL.cobalt },
+            { t: '3. ReLU', v: `[0,${lerp(-4,0,reluP).toFixed(1)},0.5,3]`, active: localT >= 0.34 && localT < 0.70, col: PAL.ochre },
+            { t: '4. 降维×W₂', v: '[3.0, -2.0]', active: localT >= 0.70, col: PAL.sage }
+          ];
+          cols.forEach((c, i) => {
+            const cx = vx + i * 148;
+            ctx.fillStyle = c.active ? PAL.surfaceAlt : PAL.surface;
+            ctx.strokeStyle = c.active ? c.col : PAL.borderStrong;
+            ctx.lineWidth = c.active ? 2.2 : 1.2;
+            roundRect(ctx, cx, vy + 32, 138, 68, 9);
+            ctx.fill();
+            ctx.stroke();
+            ctx.textAlign = 'center';
+            ctx.fillStyle = c.col;
+            ctx.font = `800 13px ${FONT_SANS}`;
+            ctx.fillText(c.t, cx + 69, vy + 54);
+            ctx.fillStyle = PAL.ink;
+            ctx.font = `700 12px ${FONT_MONO}`;
+            ctx.fillText(c.v, cx + 69, vy + 80);
+          });
+
+          const ffnVals = [0.0, lerp(-4.0, 0.0, reluP), 0.5, 3.0];
+          const chartY = vy + 278;
+          ctx.strokeStyle = PAL.borderStrong;
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(vx, chartY);
+          ctx.lineTo(vx + vw, chartY);
+          ctx.stroke();
+
+          ffnVals.forEach((v, idx) => {
+            const bx = vx + 36 + idx * 138;
+            const bw = 84;
+            const bh = (v / 4.2) * 110;
+            const isClamped = idx === 1 && reluP > 0.3;
+            ctx.fillStyle = v < -0.05 ? 'rgba(185, 28, 28, 0.8)' : isClamped ? PAL.ochre : 'rgba(21, 128, 61, 0.8)';
+            if (bh >= 0) roundRect(ctx, bx, chartY - Math.max(bh, 6), bw, Math.max(bh, 6), 6);
+            else roundRect(ctx, bx, chartY, bw, Math.abs(bh), 6);
+            ctx.fill();
+
+            ctx.textAlign = 'center';
+            ctx.fillStyle = PAL.ink;
+            ctx.font = `800 17px ${FONT_MONO}`;
+            ctx.fillText(v.toFixed(1), bx + bw / 2, bh >= 0 ? chartY - Math.max(bh, 6) - 16 : chartY + Math.abs(bh) + 18);
+
+            if (idx === 1 && reluP > 0.45) {
+              ctx.fillStyle = PAL.ochre;
+              ctx.font = `700 13px ${FONT_SANS}`;
+              ctx.fillText('ReLU 截断归零!', bx + bw / 2, chartY - 36);
+            }
+          });
+
+          ctx.fillStyle = PAL.sageSoft;
+          ctx.strokeStyle = PAL.sage;
+          roundRect(ctx, vx, vy + 394, vw, 44, 9);
+          ctx.fill();
+          ctx.stroke();
+          drawFittedText(ctx, '× W₂ 线性降维输出 = [3.0, -2.0]  (激活通道精准保留)', vx + vw / 2, vy + 416, vw - 24, { weight: 800, size: 14.5, family: FONT_MONO }, PAL.sage, 'center');
+
+        } else if (scene.id === 5) {
+          const splitP = easeInOut(clamp01((localT - 0.35) / 0.45));
+          ctx.fillStyle = PAL.sage;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText('N 层编码收官 · 中文全局记忆矩阵 H_enc [3, 4]：', vx, vy + 10);
+
+          const hRows = [
+            { tok: '我', vec: [3.00, -2.00, 0.43, 2.10], col: PAL.cobalt },
+            { tok: '喜欢', vec: [8.86, 7.01, -1.83, 0.88], col: PAL.plum },
+            { tok: '猫', vec: [10.92, 2.76, -1.56, 0.43], col: PAL.sage }
+          ];
+          hRows.forEach((row, rIdx) => {
+            const ry = vy + 32 + rIdx * 68;
+            ctx.fillStyle = PAL.surfaceAlt;
+            ctx.strokeStyle = row.col;
+            ctx.lineWidth = 1.4;
+            roundRect(ctx, vx, ry, 96, 54, 9);
+            ctx.fill();
+            ctx.stroke();
+            ctx.textAlign = 'center';
+            ctx.fillStyle = PAL.ink;
+            ctx.font = `800 18.5px ${FONT_SANS}`;
+            ctx.fillText(row.tok, vx + 48, ry + 27);
+
+            row.vec.forEach((v, cIdx) => {
+              const cx = vx + 108 + cIdx * 120;
+              ctx.fillStyle = PAL.sageSoft;
+              ctx.strokeStyle = 'rgba(21, 128, 61, 0.38)';
+              roundRect(ctx, cx, ry, 114, 54, 8);
+              ctx.fill();
+              ctx.stroke();
+              ctx.fillStyle = PAL.ink;
+              ctx.font = `800 16px ${FONT_MONO}`;
+              ctx.fillText(v.toFixed(2), cx + 57, ry + 27);
+            });
+          });
+
+          const kBoxY = vy + 258;
+          ctx.fillStyle = PAL.cobaltSoft;
+          ctx.strokeStyle = PAL.cobalt;
+          ctx.lineWidth = 1.6;
+          roundRect(ctx, vx, kBoxY, 284, 100, 11);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.fillStyle = PAL.cobalt;
+          ctx.font = `800 15px ${FONT_MONO}`;
+          ctx.fillText('K_enc = H_enc · W_K^enc', vx + 142, kBoxY + 32);
+          ctx.fillStyle = PAL.graphite;
+          ctx.font = `600 13px ${FONT_SANS}`;
+          ctx.fillText('目录索引键：供解码端 Q_dec', vx + 142, kBoxY + 60);
+          ctx.fillText('计算中英匹配相关性得分', vx + 142, kBoxY + 80);
+
+          ctx.fillStyle = PAL.plumSoft;
+          ctx.strokeStyle = PAL.plum;
+          roundRect(ctx, vx + 300, kBoxY, 284, 100, 11);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = PAL.plum;
+          ctx.font = `800 15px ${FONT_MONO}`;
+          ctx.fillText('V_enc = H_enc · W_V^enc', vx + 442, kBoxY + 32);
+          ctx.fillStyle = PAL.graphite;
+          ctx.font = `600 13px ${FONT_SANS}`;
+          ctx.fillText('真实中文语义载荷：被匹配后', vx + 442, kBoxY + 60);
+          ctx.fillText('按注意力比例送往解码塔', vx + 442, kBoxY + 80);
+
+          ctx.fillStyle = PAL.sageSoft;
+          ctx.strokeStyle = PAL.sage;
+          roundRect(ctx, vx, vy + 382, vw, 44, 9);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = PAL.sage;
+          ctx.font = `800 14.5px ${FONT_SANS}`;
+          ctx.fillText(`记忆双通道开启 (${Math.round(splitP * 100)}%) ──► 跨塔常驻供数`, vx + vw / 2, vy + 404);
+
+        } else if (scene.id === 6) {
+          const shiftP = easeInOut(clamp01(localT * 2.5));
+          const addP = easeInOut(clamp01((localT - 0.40) / 0.45));
+
+          ctx.fillStyle = PAL.cobalt;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText('英文目标序列右移机制 (Shifted Right) 与当前词编码：', vx, vy + 10);
+
+          const pairs = [
+            { pos: 't=1 (pos=0)', decIn: '<BOS>', tgt: '预测 "I"' },
+            { pos: 't=2 (pos=1)', decIn: 'I', tgt: '预测 "like"' },
+            { pos: 't=3 (pos=2)', decIn: 'like', tgt: '待预测 "cats"' }
+          ];
+          pairs.forEach((p, idx) => {
+            const cx = vx + idx * 200;
+            const isCur = idx === 2;
+            ctx.fillStyle = isCur ? PAL.cobaltSoft : PAL.surfaceAlt;
+            ctx.strokeStyle = isCur ? PAL.cobalt : PAL.borderStrong;
+            ctx.lineWidth = isCur ? 2.0 : 1.2;
+            roundRect(ctx, cx, vy + 32, 184, 106, 10);
+            ctx.fill();
+            ctx.stroke();
+            ctx.textAlign = 'center';
+            ctx.fillStyle = PAL.stone;
+            ctx.font = `600 12px ${FONT_MONO}`;
+            ctx.fillText(p.pos, cx + 92, vy + 52);
+            ctx.fillStyle = PAL.ink;
+            ctx.font = `800 20px ${FONT_MONO}`;
+            ctx.fillText(p.decIn, cx + 92, vy + 82);
+            ctx.fillStyle = isCur ? PAL.cobalt : PAL.sage;
+            ctx.font = `700 12.5px ${FONT_SANS}`;
+            ctx.fillText(p.tgt, cx + 92, vy + 114);
+          });
+
+          drawVectorBars(ctx, vx, vy + 162, vw, [0.22, -0.14, 0.60, 0.30], PAL.cobalt, '英文嵌入放大 ("like" × √4 = ×2.0):', shiftP, 1.5);
+          drawVectorBars(ctx, vx, vy + 256, vw, [0.91, -0.42, 0.02, 1.00], PAL.teal, '+ 目标端位置编码 PE_dec(pos=2):', 1, 1.5);
+          const decSum = [lerp(0.22,1.13,addP), lerp(-0.14,-0.56,addP), lerp(0.60,0.62,addP), lerp(0.30,1.30,addP)];
+          drawVectorBars(ctx, vx, vy + 350, vw, decSum, PAL.sage, '= 解码器首层输入 H_dec^(0)[2]:', 1, 1.5);
+
+        } else if (scene.id === 7) {
+          ctx.fillStyle = PAL.crimson;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText('因果掩码三步演算（防止行“I”偷看右方尚未生成的“like”）：', vx, vy + 10);
+
+          const stLbl = localT < 0.34 ? '① 原始点积分数（右上角含未来偷看分）'
+                      : localT < 0.68 ? '② 加上上三角 M_causal（未来封锁为 -∞）'
+                      : '③ Softmax 行概率（exp(-∞) 物理归零！）';
+          ctx.fillStyle = PAL.ochre;
+          ctx.font = `800 14.5px ${FONT_SANS}`;
+          ctx.fillText(stLbl, vx, vy + 38);
+
+          const decToks = ['<BOS>', 'I', 'like'];
+          const cw = 154, ch = 68, sx = vx + 88, sy = vy + 76;
+          decToks.forEach((tk, i) => {
+            ctx.fillStyle = PAL.stone;
+            ctx.font = `700 15px ${FONT_MONO}`;
+            ctx.textAlign = 'center';
+            ctx.fillText(tk, sx + i * (cw + 8) + cw / 2, sy - 16);
+            ctx.textAlign = 'right';
+            ctx.fillText(tk, sx - 12, sy + i * (ch + 8) + ch / 2);
+          });
+
+          const rawS = [['2.00', '1.50 ⚠️', '0.80 ⚠️'], ['1.20', '3.00', '2.10 ⚠️'], ['0.50', '1.80', '4.00']];
+          const mskS = [['2.00', '-∞ 🔒', '-∞ 🔒'], ['1.20', '3.00', '-∞ 🔒'], ['0.50', '1.80', '4.00']];
+          const smxS = [['100%', '0.00%', '0.00%'], ['14%', '86%', '0.00%'], ['3%', '10%', '87%']];
+          const curGrid = localT < 0.34 ? rawS : localT < 0.68 ? mskS : smxS;
+
+          for (let r = 0; r < 3; r++) {
+            for (let c = 0; c < 3; c++) {
+              const cx = sx + c * (cw + 8);
+              const cy = sy + r * (ch + 8);
+              const isFuture = c > r;
+              ctx.save();
+              ctx.fillStyle = isFuture ? (localT < 0.34 ? PAL.ochreSoft : PAL.crimsonSoft) : PAL.sageSoft;
+              ctx.strokeStyle = isFuture ? (localT < 0.34 ? PAL.ochre : PAL.crimson) : PAL.sage;
+              ctx.lineWidth = 1.6;
+              roundRect(ctx, cx, cy, cw, ch, 9);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.textAlign = 'center';
+              ctx.fillStyle = isFuture ? (localT < 0.34 ? PAL.ochre : PAL.crimson) : PAL.sage;
+              ctx.font = `800 17px ${FONT_MONO}`;
+              ctx.fillText(curGrid[r][c], cx + cw / 2, cy + ch / 2 + 1);
+              ctx.restore();
+            }
+          }
+
+          ctx.fillStyle = PAL.crimsonSoft;
+          ctx.strokeStyle = 'rgba(185, 28, 28, 0.35)';
+          roundRect(ctx, vx, vy + 336, vw, 96, 10);
+          ctx.fill();
+          ctx.stroke();
+          drawFittedText(ctx, '行 "I" 因果掩码验证： [1.20, 3.00, 2.10] + [0, 0, -∞] = [1.20, 3.00, -∞]', vx + 18, vy + 368, vw - 36, { weight: 800, size: 14.5, family: FONT_SANS }, PAL.crimson);
+          drawFittedText(ctx, 'Softmax 归一化后权重严格为 [14%, 86%, 0.00%]，完全切断未来泄露路径。', vx + 18, vy + 402, vw - 36, { weight: 600, size: 14, family: FONT_SANS }, PAL.graphite);
+
+        } else if (scene.id === 8) {
+          const lnP = easeInOut(clamp01((localT - 0.34) / 0.34));
+          const raw = [1.60, -0.80, 2.40, 3.20];
+          const std = [0.00, -1.60, 0.53, 1.07];
+          const cur = raw.map((v, i) => lerp(v, std[i], lnP));
+
+          ctx.fillStyle = PAL.ochre;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText('解码端残差合并、层归一化稳压与 Query 提问构建：', vx, vy + 10);
+
+          ctx.fillStyle = PAL.surfaceAlt;
+          ctx.strokeStyle = PAL.borderStrong;
+          roundRect(ctx, vx, vy + 30, vw, 72, 10);
+          ctx.fill();
+          ctx.stroke();
+          drawFittedText(ctx, 'MaskedAttn("like") = 0.03·V(<BOS>) + 0.10·V(I) + 0.87·V(like)', vx + vw / 2, vy + 54, vw - 24, { weight: 700, size: 14, family: FONT_MONO }, PAL.ink, 'center');
+          drawFittedText(ctx, '+ 残差输入 H_dec^(0)[2]  ==>  x_mid = [1.60, -0.80, 2.40, 3.20]', vx + vw / 2, vy + 82, vw - 24, { weight: 700, size: 14, family: FONT_MONO }, PAL.ochre, 'center');
+
+          drawVectorBars(ctx, vx, vy + 128, vw, raw, PAL.stone, '稳压前残差合并向量 (μ=1.60, σ=1.497):', 1, 3.5);
+          drawVectorBars(ctx, vx, vy + 224, vw, cur, PAL.ochre, 'LayerNorm 动态收敛 (x - 1.60) / 1.497:', 1, 3.5);
+
+          const qAlpha = 0.72 + 0.28 * clamp01((localT - 0.55) * 3);
+          ctx.save();
+          ctx.globalAlpha = qAlpha;
+          ctx.fillStyle = PAL.plumSoft;
+          ctx.strokeStyle = PAL.plum;
+          ctx.lineWidth = 2.0;
+          roundRect(ctx, vx, vy + 338, vw, 92, 11);
+          ctx.fill();
+          ctx.stroke();
+          drawFittedText(ctx, '跨塔检索提问向量已生成： Q_dec = H_mid[2] · W_Q^cross', vx + vw / 2, vy + 372, vw - 24, { weight: 800, size: 16, family: FONT_SANS }, PAL.plum, 'center');
+          drawFittedText(ctx, '提问语义：“我已生成英文前缀 I like，请问中文源句中接下来的宾语是哪个词？”', vx + vw / 2, vy + 404, vw - 24, { weight: 600, size: 13.5, family: FONT_SANS }, PAL.graphite, 'center');
+          ctx.restore();
+
+        } else if (scene.id === 9) {
+          const beamP = easeOutCubic(clamp01(localT * 2.4));
+          const sumP = easeInOut(clamp01((localT - 0.56) / 0.22));
+
+          ctx.fillStyle = PAL.plum;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText('中英跨塔对齐光束 + 3×3 Cross-Attention 矩阵：', vx, vy + 10);
+
+          const srcPos = [
+            { txt: '我', sub: 'K₀,V₀', x: vx + 96, w: 0.10, score: '0.10' },
+            { txt: '喜欢', sub: 'K₁,V₁', x: vx + 292, w: 0.10, score: '0.10' },
+            { txt: '猫', sub: 'K₂,V₂', x: vx + 488, w: 0.80, score: '2.18' }
+          ];
+          const srcY = vy + 66, qryY = vy + 216, qx = vx + 292;
+
+          srcPos.forEach(sp => {
+            const isPeak = sp.w > 0.5;
+            ctx.save();
+            ctx.strokeStyle = isPeak ? PAL.plum : PAL.borderStrong;
+            ctx.lineWidth = isPeak ? 6.0 * beamP + 1 : 2.0;
+            ctx.beginPath();
+            ctx.moveTo(qx, qryY - 26);
+            ctx.lineTo(sp.x, srcY + 32);
+            ctx.stroke();
+            if (isPeak) drawSignalBeadsOnPoly(ctx, [{x:sp.x,y:srcY+32},{x:qx,y:qryY-26}], t, PAL.plum, 3, 1.0);
+
+            const mx = lerp(qx, sp.x, 0.52), my = lerp(qryY - 26, srcY + 32, 0.52);
+            ctx.fillStyle = isPeak ? PAL.plum : PAL.surface;
+            ctx.strokeStyle = isPeak ? PAL.plum : PAL.borderStrong;
+            roundRect(ctx, mx - 44, my - 14, 88, 28, 7);
+            ctx.fill();
+            ctx.stroke();
+            ctx.textAlign = 'center';
+            ctx.fillStyle = isPeak ? '#ffffff' : PAL.stone;
+            ctx.font = `800 13px ${FONT_MONO}`;
+            ctx.fillText(localT < 0.34 ? `s=${sp.score}` : `${Math.round(sp.w*100*beamP)}%`, mx, my + 1);
+            ctx.restore();
+          });
+
+          srcPos.forEach(sp => {
+            const isPeak = sp.w > 0.5;
+            ctx.fillStyle = isPeak ? PAL.plumSoft : PAL.surfaceAlt;
+            ctx.strokeStyle = isPeak ? PAL.plum : PAL.borderStrong;
+            roundRect(ctx, sp.x - 62, srcY - 26, 124, 58, 9);
+            ctx.fill();
+            ctx.stroke();
+            ctx.textAlign = 'center';
+            ctx.fillStyle = PAL.ink;
+            ctx.font = `800 19.5px ${FONT_SANS}`;
+            ctx.fillText(sp.txt, sp.x, srcY - 4);
+            ctx.fillStyle = isPeak ? PAL.plum : PAL.stone;
+            ctx.font = `700 12px ${FONT_MONO}`;
+            ctx.fillText(sp.sub, sp.x, srcY + 19);
+          });
+
+          ctx.fillStyle = PAL.cobaltSoft;
+          ctx.strokeStyle = PAL.cobalt;
+          roundRect(ctx, qx - 180, qryY - 26, 360, 54, 10);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.fillStyle = PAL.ink;
+          ctx.font = `800 15px ${FONT_SANS}`;
+          ctx.fillText('Q_dec (接在 "I like" 之后 · 对齐中文“猫”)', qx, qryY + 1);
+
+          const alignRows = ['Dec₀ <BOS>→我 80%', 'Dec₁   I  →喜欢 80%', 'Dec₂ like →猫 80% 🎯'];
+          alignRows.forEach((txt, idx) => {
+            const bx = vx + idx * 200;
+            ctx.fillStyle = idx === 2 ? PAL.plumSoft : PAL.surfaceAlt;
+            ctx.strokeStyle = idx === 2 ? PAL.plum : PAL.hairline;
+            roundRect(ctx, bx, vy + 272, 184, 42, 8);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = idx === 2 ? PAL.plum : PAL.graphite;
+            ctx.font = `700 12px ${FONT_MONO}`;
+            ctx.fillText(txt, bx + 92, vy + 293);
+          });
+
+          const crossOut = [lerp(0,9.92,sumP), lerp(0,2.71,sumP), lerp(0,-1.39,sumP), lerp(0,0.64,sumP)];
+          drawVectorBars(ctx, vx, vy + 340, vw, crossOut, PAL.plum, '抽取加权聚合特征 A_cross × V_enc:', 1, 10.5);
+
+        } else if (scene.id === 10) {
+          const reluP = easeInOut(clamp01((localT - 0.34) / 0.34));
+          const finP = clamp01((localT - 0.68) / 0.28);
+
+          ctx.fillStyle = PAL.crimson;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText('解码端 Cross 残差稳压 Z 与 FFN ReLU 特征提纯：', vx, vy + 10);
+
+          drawVectorBars(ctx, vx, vy + 34, vw, [2.10, 0.45, -0.60, 1.25], PAL.ochre, '① 跨语境融合稳压向量 Z = LN(H_mid + Cross_out):', 1, 2.5);
+
+          const hVec = [lerp(-1.20, 0.0, reluP), 1.85, lerp(-0.95, 0.0, reluP), 4.10];
+          const chY = vy + 236;
+          ctx.strokeStyle = PAL.borderStrong;
+          ctx.beginPath();
+          ctx.moveTo(vx, chY);
+          ctx.lineTo(vx + vw, chY);
+          ctx.stroke();
+
+          ctx.textAlign = 'left';
+          ctx.fillStyle = PAL.graphite;
+          ctx.font = `700 14px ${FONT_SANS}`;
+          ctx.fillText('② 解码 FFN 4倍升维 ReLU（负噪通道自动归零）:', vx, vy + 146);
+
+          hVec.forEach((v, idx) => {
+            const bx = vx + 40 + idx * 136;
+            const bw = 82;
+            const bh = (v / 4.5) * 76;
+            const isNeg = v < -0.05;
+            ctx.fillStyle = isNeg ? 'rgba(185, 28, 28, 0.8)' : (idx===0||idx===2)&&reluP>0.3 ? PAL.ochre : 'rgba(91, 75, 138, 0.8)';
+            if (bh >= 0) roundRect(ctx, bx, chY - Math.max(bh, 5), bw, Math.max(bh, 5), 5);
+            else roundRect(ctx, bx, chY, bw, Math.abs(bh), 5);
+            ctx.fill();
+            ctx.textAlign = 'center';
+            ctx.fillStyle = PAL.ink;
+            ctx.font = `800 15.5px ${FONT_MONO}`;
+            ctx.fillText(v.toFixed(2), bx + bw/2, bh >= 0 ? chY - Math.max(bh,5) - 14 : chY + Math.abs(bh) + 16);
+          });
+
+          ctx.save();
+          ctx.globalAlpha = 0.72 + 0.28 * finP;
+          drawVectorBars(ctx, vx, vy + 318, vw, [1.42, -0.35, 0.88, 1.95], PAL.sage, '③ 解码最终隐状态 H_final (直送 Linear W_vocab):', 1, 2.5);
+          ctx.restore();
+
+        } else {
+          const stage = localT < 0.34 ? 0 : localT < 0.68 ? 1 : 2;
+          const barP = easeOutCubic(clamp01(localT * 1.9));
+          const cands = [
+            { word: 'cats',  zh: '(猫 · 正解)', z: 2.0, exp: 7.39, prob: 65.8, col: PAL.sage,   win: true },
+            { word: 'dogs',  zh: '(狗 · 近义)', z: 1.0, exp: 2.72, prob: 24.2, col: PAL.cobalt, win: false },
+            { word: 'birds', zh: '(鸟 · 远义)', z: 0.1, exp: 1.11, prob: 10.0, col: PAL.stone,  win: false }
+          ];
+
+          ctx.fillStyle = PAL.sage;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText(
+            stage === 0 ? '阶段① Linear 投影给出英文候选得分 z (Logits)：'
+            : stage === 1 ? '阶段② 计算指数 e^z (总和 Σ = 11.22)：'
+            : '阶段③ Softmax 概率归一化并选取最大值 Argmax：',
+            vx, vy + 10
+          );
+
+          cands.forEach((cd, i) => {
+            const ry = vy + 38 + i * 82;
+            ctx.fillStyle = cd.win ? PAL.sageSoft : PAL.surfaceAlt;
+            ctx.strokeStyle = cd.win ? PAL.sage : PAL.hairline;
+            ctx.lineWidth = cd.win ? 2.0 : 1.2;
+            roundRect(ctx, vx, ry, vw, 68, 10);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.textAlign = 'left';
+            ctx.fillStyle = PAL.ink;
+            ctx.font = `800 19px ${FONT_MONO}`;
+            ctx.fillText(cd.word, vx + 16, ry + 26);
+            ctx.fillStyle = PAL.stone;
+            ctx.font = `600 13px ${FONT_SANS}`;
+            ctx.fillText(cd.zh, vx + 16, ry + 50);
+
+            const bx = vx + 186, bwMax = 250;
+            ctx.fillStyle = PAL.surface;
+            ctx.strokeStyle = PAL.hairline;
+            roundRect(ctx, bx, ry + 20, bwMax, 28, 8);
+            ctx.fill();
+            ctx.stroke();
+
+            const ratio = stage === 0 ? cd.z / 2.2 : stage === 1 ? cd.exp / 8.0 : cd.prob / 100;
+            ctx.fillStyle = cd.col;
+            roundRect(ctx, bx, ry + 20, Math.max(8, bwMax * ratio * barP), 28, 8);
+            ctx.fill();
+
+            ctx.textAlign = 'right';
+            ctx.fillStyle = cd.win ? PAL.sage : PAL.graphite;
+            ctx.font = `800 16px ${FONT_MONO}`;
+            const valLabel = stage === 0 ? `z = ${cd.z.toFixed(1)}`
+                           : stage === 1 ? `e^${cd.z.toFixed(1)} = ${cd.exp.toFixed(2)}`
+                           : `${cd.prob.toFixed(1)}%`;
+            ctx.fillText(valLabel, vx + vw - 14, ry + 35);
+          });
+
+          const winAlpha = clamp01((localT - 0.35) * 3.5);
+          ctx.save();
+          ctx.globalAlpha = 0.65 + 0.35 * winAlpha;
+          ctx.fillStyle = PAL.sageSoft;
+          ctx.strokeStyle = PAL.sage;
+          ctx.lineWidth = 2.0;
+          roundRect(ctx, vx, vy + 306, vw, 118, 12);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.textAlign = 'center';
+          ctx.fillStyle = PAL.sage;
+          ctx.font = `800 15.5px ${FONT_SANS}`;
+          ctx.fillText('🏆 Argmax = "cats" (65.8%) → 拼入下步前缀预测 <EOS>', vx + vw / 2, vy + 340);
+          ctx.fillStyle = PAL.ink;
+          ctx.font = `800 24px ${FONT_SANS}`;
+          ctx.fillText('[中文] 我 喜欢 猫   ➔   [EN] I like cats', vx + vw / 2, vy + 388);
+          ctx.restore();
+        }
+
+        drawFormulaEvolutionCard(ctx, px, py + 616, pw, scene, localT);
+        ctx.restore();
+      }
+
+      function drawBottomSubtitle(ctx, scene) {
+        const sy = 964;
+        ctx.save();
+        ctx.shadowColor = 'rgba(24, 24, 27, 0.05)';
+        ctx.shadowBlur = 14;
+        ctx.shadowOffsetY = 3;
+        ctx.fillStyle = PAL.surface;
+        roundRect(ctx, 28, sy, W - 56, 86, 14);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.strokeStyle = PAL.hairline;
+        ctx.lineWidth = 1.5;
+        roundRect(ctx, 28, sy, W - 56, 86, 14);
+        ctx.stroke();
+
+        ctx.fillStyle = PAL.ink;
+        roundRect(ctx, 28, sy, 8, 86, 4);
+        ctx.fill();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = PAL.ink;
+        ctx.font = `700 21.5px ${FONT_SANS}`;
+        ctx.fillText(scene.subtitle, W / 2, sy + 44, W - 110);
+        ctx.restore();
+      }
+
+      function renderFrame(t) {
+        const canvas = document.getElementById('tf-canvas');
+        const ctx = canvas.getContext('2d');
+        const clampedT = Math.max(0, Math.min(DURATION, t));
+        const scene = getCurrentScene(clampedT);
+
+        drawBackgroundAndHUD(ctx, clampedT, scene);
+        if (viewMode === 'flow_zoom' && !document.body.classList.contains('capture-mode')) {
+          drawZoomedFlowView(ctx, clampedT, scene);
+        } else {
+          drawDualTowerDiagram(ctx, clampedT, scene);
+          drawRightMicroscope(ctx, clampedT, scene);
+          drawBottomSubtitle(ctx, scene);
+        }
+
+        const pct = (clampedT / DURATION) * 100;
+        const fill = document.getElementById('seekbar-fill');
+        const thumb = document.getElementById('seekbar-thumb');
+        const wrap = document.getElementById('seekbar-wrap');
+        const label = document.getElementById('time-label');
+        if (fill) fill.style.width = `${pct}%`;
+        if (thumb) thumb.style.left = `${pct}%`;
+        if (wrap) wrap.setAttribute('aria-valuenow', clampedT.toFixed(1));
+        if (label) label.textContent = `${clampedT.toFixed(1).padStart(4, '0')}s / ${DURATION.toFixed(1)}s · ${scene.pillName}`;
+        document.querySelectorAll('.scene-pill').forEach((el, idx) => {
+          el.classList.toggle('active', idx === scene.id);
+        });
+      }
+
+      let currentTime = 0;
+      let isPlaying = true;
+      let lastTs = performance.now();
+      let toastTimer = null;
+
+      function showToast(msg) {
+        const el = document.getElementById('stage-toast');
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('show'), 900);
+      }
+
+      function setPlaying(play) {
+        isPlaying = play;
+        if (play) {
+          if (!window.__IS_RECORDING__) window.__EXTERNAL_RENDER__ = false;
+          lastTs = performance.now();
+        }
+        const btnPlay = document.getElementById('btn-play');
+        if (btnPlay) btnPlay.textContent = isPlaying ? '⏸ 暂停' : '▶ 播放';
+      }
+
+      function seekTo(t) {
+        currentTime = Math.max(0, Math.min(DURATION, t));
+        renderFrame(currentTime);
+      }
+
+      function tick(now) {
+        const dt = Math.min(0.08, (now - lastTs) / 1000);
+        lastTs = now;
+        if (isPlaying && !window.__EXTERNAL_RENDER__) {
+          currentTime += dt * playbackRate;
+          if (currentTime > DURATION) currentTime = 0;
+        }
+        if (!window.__EXTERNAL_RENDER__) {
+          renderFrame(currentTime);
+        }
+        requestAnimationFrame(tick);
+      }
+
+      // Build Chapter Ticks + Bottom Node Pills
+      const ticksHost = document.getElementById('seekbar-ticks');
+      const pillsWrap = document.getElementById('scene-pills');
+      SCENES.forEach((s, idx) => {
+        if (idx > 0 && ticksHost) {
+          const tick = document.createElement('div');
+          tick.className = 'seek-tick';
+          tick.style.left = `${(s.start / DURATION) * 100}%`;
+          ticksHost.appendChild(tick);
+        }
+        const btn = document.createElement('button');
+        btn.className = 'scene-pill';
+        btn.textContent = `${s.start.toFixed(0)}s · ${s.pillName}`;
+        btn.addEventListener('click', () => {
+          seekTo(s.start + 0.05);
+          showToast(`${s.pillName}`);
+        });
+        pillsWrap.appendChild(btn);
+      });
+
+      // Custom Video Seekbar Drag & Hover Preview
+      const seekWrap = document.getElementById('seekbar-wrap');
+      const seekTooltip = document.getElementById('seek-tooltip');
+      let isDragging = false;
+      let wasPlayingBeforeDrag = false;
+
+      function getTimeFromPointer(clientX) {
+        const rect = seekWrap.getBoundingClientRect();
+        const ratio = clamp01((clientX - rect.left) / rect.width);
+        return { ratio, t: ratio * DURATION };
+      }
+
+      function updateTooltip(clientX) {
+        const { ratio, t } = getTimeFromPointer(clientX);
+        const sc = getCurrentScene(t);
+        seekTooltip.style.left = `${ratio * 100}%`;
+        seekTooltip.textContent = `${t.toFixed(1)}s · ${sc.pillName}`;
+      }
+
+      seekWrap.addEventListener('pointermove', e => {
+        updateTooltip(e.clientX);
+        if (isDragging) {
+          const { t } = getTimeFromPointer(e.clientX);
+          seekTo(t);
+        }
+      });
+
+      seekWrap.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        isDragging = true;
+        wasPlayingBeforeDrag = isPlaying;
+        setPlaying(false);
+        seekWrap.classList.add('dragging');
+        seekWrap.setPointerCapture(e.pointerId);
+        const { t } = getTimeFromPointer(e.clientX);
+        updateTooltip(e.clientX);
+        seekTo(t);
+      });
+
+      seekWrap.addEventListener('pointerup', e => {
+        if (!isDragging) return;
+        isDragging = false;
+        seekWrap.classList.remove('dragging');
+        if (wasPlayingBeforeDrag) setPlaying(true);
+      });
+
+      seekWrap.addEventListener('pointercancel', () => {
+        isDragging = false;
+        seekWrap.classList.remove('dragging');
+      });
+
+      // Click Stage Canvas to Toggle Play/Pause
+      document.getElementById('tf-canvas').addEventListener('click', () => {
+        setPlaying(!isPlaying);
+        showToast(isPlaying ? `▶ 继续播放 (${playbackRate}x)` : '⏸ 已暂停');
+      });
+
+      // Transport Buttons
+      document.getElementById('btn-play').addEventListener('click', () => {
+        setPlaying(!isPlaying);
+        showToast(isPlaying ? `▶ 播放 (${playbackRate}x)` : '⏸ 暂停');
+      });
+      document.getElementById('btn-replay').addEventListener('click', () => {
+        seekTo(0);
+        setPlaying(true);
+        showToast('↺ 重头播放');
+      });
+      document.getElementById('btn-step-back').addEventListener('click', () => {
+        seekTo(currentTime - 1.0);
+        showToast('⏪ 后退 1.0s');
+      });
+      document.getElementById('btn-step-fwd').addEventListener('click', () => {
+        seekTo(currentTime + 1.0);
+        showToast('⏩ 前进 1.0s');
+      });
+      document.getElementById('btn-prev-node').addEventListener('click', () => {
+        const cur = getCurrentScene(currentTime);
+        const target = SCENES[Math.max(0, cur.id - 1)];
+        seekTo(target.start + 0.05);
+        showToast(`⏮ ${target.pillName}`);
+      });
+      document.getElementById('btn-next-node').addEventListener('click', () => {
+        const cur = getCurrentScene(currentTime);
+        const target = SCENES[Math.min(SCENES.length - 1, cur.id + 1)];
+        seekTo(target.start + 0.05);
+        showToast(`⏭ ${target.pillName}`);
+      });
+
+      // Speed Selector (0.25x, 0.5x, 0.75x, 1.0x, 1.5x)
+      function setSpeed(rate) {
+        playbackRate = rate;
+        document.querySelectorAll('.speed-btn').forEach(b => {
+          b.classList.toggle('active', parseFloat(b.dataset.speed) === rate);
+        });
+        renderFrame(currentTime);
+        showToast(rate < 1 ? `🐢 慢放精研 ${rate}x` : rate === 1 ? '▶ 标准倍速 1.0x' : `🐇 快进 ${rate}x`);
+      }
+
+      document.querySelectorAll('.speed-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          setSpeed(parseFloat(btn.dataset.speed));
+        });
+      });
+
+      // Zoom Flow View Mode Toggle
+      const zoomBtn = document.getElementById('btn-zoom-flow');
+      function toggleZoomMode() {
+        viewMode = viewMode === 'split' ? 'flow_zoom' : 'split';
+        zoomBtn.classList.toggle('active', viewMode === 'flow_zoom');
+        zoomBtn.textContent = viewMode === 'flow_zoom' ? '◫ 返回分栏全景' : '🔎 放大架构流';
+        renderFrame(currentTime);
+        showToast(viewMode === 'flow_zoom' ? '🔎 放大双塔流动聚焦' : '◫ 双栏全景视图');
+      }
+      zoomBtn.addEventListener('click', toggleZoomMode);
+
+      // Fullscreen
+      document.getElementById('btn-fullscreen').addEventListener('click', () => {
+        const theater = document.getElementById('player-theater');
+        if (!document.fullscreenElement) {
+          theater.requestFullscreen?.();
+        } else {
+          document.exitFullscreen?.();
+        }
+      });
+
+      // Keyboard Controls
+      document.addEventListener('keydown', e => {
+        if (e.target.tagName === 'INPUT') return;
+        if (e.code === 'Space') {
+          e.preventDefault();
+          setPlaying(!isPlaying);
+          showToast(isPlaying ? '▶ 播放' : '⏸ 暂停');
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          if (e.shiftKey) document.getElementById('btn-prev-node').click();
+          else document.getElementById('btn-step-back').click();
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          if (e.shiftKey) document.getElementById('btn-next-node').click();
+          else document.getElementById('btn-step-fwd').click();
+        } else if (e.key.toLowerCase() === 'z') {
+          toggleZoomMode();
+        } else if (e.key.toLowerCase() === 'f') {
+          document.getElementById('btn-fullscreen').click();
+        }
+      });
+
+      async function recordMP4Base64(fps = 30, bitrate = 10_000_000) {
+        window.__IS_RECORDING__ = true;
+        window.__EXTERNAL_RENDER__ = true;
+        const prevMode = viewMode;
+        viewMode = 'split';
+        const canvas = document.getElementById('tf-canvas');
+        const mime = [
+          'video/mp4;codecs=avc1.42E01E',
+          'video/mp4;codecs=avc1',
+          'video/mp4',
+          'video/webm;codecs=vp9'
+        ].find(m => MediaRecorder.isTypeSupported(m));
+
+        const stream = canvas.captureStream(fps);
+        const recorder = new MediaRecorder(stream, {
+          mimeType: mime,
+          videoBitsPerSecond: bitrate
+        });
+        const chunks = [];
+        recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+
+        recorder.start(250);
+        const startPerf = performance.now();
+
+        await new Promise(resolve => {
+          function step() {
+            const elapsed = (performance.now() - startPerf) / 1000;
+            renderFrame(Math.min(DURATION, elapsed));
+            if (elapsed < DURATION + 0.35) {
+              requestAnimationFrame(step);
+            } else {
+              recorder.onstop = resolve;
+              recorder.stop();
+            }
+          }
+          step();
+        });
+
+        viewMode = prevMode;
+        window.__EXTERNAL_RENDER__ = false;
+        window.__IS_RECORDING__ = false;
+        return { blob: new Blob(chunks, { type: mime }), mime };
+      }
+
+      document.getElementById('btn-export-mp4').addEventListener('click', async () => {
+        const statusEl = document.getElementById('export-status');
+        const exportBtn = document.getElementById('btn-export-mp4');
+        exportBtn.disabled = true;
+        statusEl.textContent = '正在实时录制 60s 1080p MP4（请保持当前标签页可见约 60 秒）...';
+        try {
+          const { blob } = await recordMP4Base64(30, 10_000_000);
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'transformer_flow_demo.mp4';
+          a.click();
+          statusEl.textContent = '导出完成：transformer_flow_demo.mp4';
+        } catch (err) {
+          statusEl.textContent = '导出失败：' + err.message;
+        } finally {
+          exportBtn.disabled = false;
+        }
+      });
+
+      window.TransformerVideoAPI = {
+        DURATION,
+        setViewMode: m => { viewMode = m; },
+        setSpeed,
+        seekTo,
+        setPlaying,
+        renderAt: t => {
+          window.__EXTERNAL_RENDER__ = true;
+          currentTime = t;
+          renderFrame(t);
+        },
+        recordFullVideoBase64: async () => {
+          const { blob, mime } = await recordMP4Base64(30, 10_000_000);
+          const ab = await blob.arrayBuffer();
+          const u8 = new Uint8Array(ab);
+          let bin = '';
+          const chunk = 0x8000;
+          for (let i = 0; i < u8.length; i += chunk) {
+            bin += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+          }
+          return { mime, bytes: u8.length, base64: btoa(bin) };
+        }
+      };
+
+      if (location.search.includes('capture=1')) {
+        document.body.classList.add('capture-mode');
+      }
+      renderFrame(0);
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
