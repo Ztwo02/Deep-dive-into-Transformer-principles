@@ -1,0 +1,1822 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LLM 全景 3D 空间结构定位图 · 双版本 Transformer × 预训练/后训练/推理全链路（清晰版）</title>
+  <style>
+    :root {
+      --bg-1: #0b1120;
+      --panel: rgba(15, 23, 42, 0.9);
+      --border: rgba(148, 163, 184, 0.22);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --gold: #facc15;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100vw; height: 100vh; overflow: hidden;
+      background: radial-gradient(circle at 46% 44%, #172554 0%, var(--bg-1) 72%);
+      color: var(--text);
+      font-family: 'Microsoft YaHei', 'PingFang SC', system-ui, -apple-system, sans-serif;
+      user-select: none;
+    }
+    #canvas3d { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: grab; z-index: 0; }
+    #canvas3d.dragging { cursor: grabbing; }
+    #canvas3d.pointing { cursor: pointer; }
+
+    /* ---------- 布局：上 = 精简顶栏；中 = 3D 舞台 + 右侧清单；下 = 可折叠详情 ---------- */
+    .ui {
+      position: fixed; inset: 0; z-index: 10; pointer-events: none;
+      display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto;
+      gap: 6px 10px; padding: 8px 12px;
+    }
+    .panel {
+      pointer-events: auto; background: var(--panel); backdrop-filter: blur(14px);
+      border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,0.42);
+    }
+    .collapsed { display: none !important; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: rgba(148,163,184,0.3); border-radius: 6px; }
+
+    .topbar { grid-column: 1 / 3; grid-row: 1; display: flex; flex-wrap: nowrap; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px; }
+    .brand { font-size: 13.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; white-space: nowrap; flex-shrink: 0; }
+    .tabs { display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto; min-width: 0; }
+    .tab-btn {
+      padding: 4px 8px; border-radius: 8px; font-size: 12px; font-weight: 600; font-family: inherit;
+      color: var(--muted); background: rgba(30,41,59,0.7); border: 1px solid var(--border); cursor: pointer; transition: all .18s; white-space: nowrap;
+    }
+    .tab-btn:hover { color: #fff; border-color: rgba(56,189,248,0.5); }
+    .tab-btn.active { color: #0f172a; background: #38bdf8; border-color: #38bdf8; box-shadow: 0 0 16px rgba(56,189,248,0.45); }
+    .tab-btn kbd { font-family: Consolas, monospace; font-size: 10.5px; opacity: .7; margin-right: 3px; }
+    .top-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+    /* 中间舞台（工具栏与图例抽屉浮在舞台上，不挤占图形空间） */
+    .center { grid-column: 1; grid-row: 2; position: relative; min-height: 0; min-width: 0; }
+    #stage { position: absolute; inset: 0; }
+    .toolbar {
+      position: absolute; top: 0; left: 50%; transform: translateX(-50%); z-index: 2;
+      display: flex; flex-wrap: nowrap; justify-content: center; align-items: center; gap: 4px; padding: 3px 7px; border-radius: 10px;
+      width: max-content; max-width: calc(100% - 12px); overflow-x: auto;
+    }
+    .tb, .seg button {
+      padding: 3px 8px; border-radius: 7px; font-size: 11.5px; font-weight: 600; font-family: inherit;
+      color: #cbd5e1; background: rgba(30,41,59,0.75); border: 1px solid var(--border); cursor: pointer; transition: all .15s; white-space: nowrap;
+    }
+    .tb:hover, .seg button:hover { color: #fff; border-color: rgba(56,189,248,0.5); }
+    .tb.on, .seg button.active { color: #0f172a; background: #7dd3fc; border-color: #7dd3fc; }
+    .seg { display: inline-flex; gap: 2px; }
+    .sep { width: 1px; height: 16px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
+    .tb-range { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: #cbd5e1; font-weight: 600; white-space: nowrap; }
+    .tb-range input { width: 82px; accent-color: #38bdf8; }
+
+    /* 沉浸全屏模式 */
+    #zen-exit { position: fixed; top: 12px; right: 14px; z-index: 30; display: none; padding: 6px 12px; font-size: 12.5px; border-color: rgba(56,189,248,0.45); }
+    body.zen .ui { display: none; }
+    body.zen #zen-exit { display: inline-flex; align-items: center; gap: 6px; }
+
+    /* 左侧图例抽屉 */
+    .left {
+      position: absolute; top: 38px; left: 0; bottom: 0; width: 286px; z-index: 2;
+      padding: 12px 14px; overflow: auto; font-size: 12.5px; line-height: 1.55;
+    }
+    .left h3 { font-size: 13.5px; color: var(--accent); margin: 2px 0 8px; display: flex; justify-content: space-between; align-items: baseline; }
+    .left h3 small { font-size: 11px; color: var(--muted); font-weight: 500; }
+    .legend-item {
+      display: flex; align-items: flex-start; gap: 8px; margin-bottom: 5px; color: #cbd5e1;
+      padding: 6px 7px; border-radius: 9px; border: 1px solid transparent; cursor: pointer; transition: all .15s;
+    }
+    .legend-item:hover { background: rgba(56,189,248,0.08); border-color: rgba(56,189,248,0.25); }
+    .legend-item.active { background: rgba(250,204,21,0.1); border-color: rgba(250,204,21,0.45); color: #fef9c3; }
+    .dot { width: 10px; height: 10px; border-radius: 3px; margin-top: 5px; flex-shrink: 0; }
+    .colors { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 8px; margin-bottom: 12px; }
+    .colors div { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: #cbd5e1; }
+    .colors i { width: 14px; height: 10px; border-radius: 3px; flex-shrink: 0; display: inline-block; }
+    .tips { list-style: none; color: #cbd5e1; font-size: 11.5px; }
+    .tips li { margin-bottom: 3px; }
+    .tips b { color: #e2e8f0; }
+    .sec-gap { height: 8px; }
+
+    /* 右侧：楼层清单 */
+    .right { grid-column: 2; grid-row: 2; width: 270px; display: flex; flex-direction: column; overflow: hidden; }
+    .r-head { padding: 10px 14px 8px; border-bottom: 1px solid var(--border); }
+    .r-head b { font-size: 13.5px; color: var(--accent); }
+    .r-head div { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+    .r-list { overflow: auto; padding: 4px 8px 10px; flex: 1; }
+    .r-grp { font-size: 11.5px; font-weight: 700; color: #fde68a; margin: 10px 4px 4px; letter-spacing: .5px; }
+    .r-item {
+      display: grid; grid-template-columns: 22px minmax(0, 1fr) 18px; align-items: start; gap: 7px;
+      padding: 5px 6px; border-radius: 9px; cursor: pointer; border: 1px solid transparent; transition: background .12s, border-color .12s;
+    }
+    .r-item:hover, .r-item.hover { background: rgba(56,189,248,0.1); border-color: rgba(56,189,248,0.3); }
+    .r-item.sel { background: rgba(250,204,21,0.12); border-color: rgba(250,204,21,0.55); }
+    .r-item .num { width: 22px; height: 20px; border-radius: 10px; font-size: 11px; font-weight: 800; color: #0b1120; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+    .r-item .nm { font-size: 12.5px; font-weight: 700; color: #f1f5f9; line-height: 1.35; }
+    .r-item .rl { font-size: 11.5px; color: #94a3b8; line-height: 1.4; margin-top: 1px; }
+    .r-item .st { font-size: 12px; text-align: center; margin-top: 2px; }
+    .r-item.ghost .nm { color: #94a3b8; font-style: italic; }
+
+    /* 底部：默认单行紧凑条，点击楼层或点“展开”后展示详情与公式 */
+    .bottom { grid-column: 1 / 3; grid-row: 3; display: flex; gap: 16px; padding: 9px 14px; max-height: 30vh; overflow: auto; }
+    .bottom.compact { padding: 6px 12px; align-items: center; overflow: hidden; }
+    .bottom.compact .d-role, .bottom.compact .d-desc, .bottom.compact .d-grid, .bottom.compact .d-fx, .bottom.compact .t-bar, .bottom.compact .t-prog { display: none !important; }
+    .bottom.compact .d-head { margin-bottom: 0; flex-wrap: nowrap; overflow: hidden; }
+    .bottom.compact .d-title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bottom.compact .d-side { flex-direction: row; align-items: center; gap: 6px; }
+    .bottom.compact .coord-pill { padding: 4px 9px; font-size: 11.5px; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .bottom.compact .tour button { padding: 4px 8px; font-size: 11.5px; }
+    .bot-toggle {
+      padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700; font-family: inherit;
+      color: #e9d5ff; background: rgba(168,85,247,0.2); border: 1px solid rgba(168,85,247,0.5); cursor: pointer; white-space: nowrap; transition: all .15s;
+    }
+    .bot-toggle:hover { background: rgba(168,85,247,0.34); color: #fff; }
+    .detail { flex: 1; min-width: 0; display: flex; gap: 18px; align-items: flex-start; }
+    .d-main { flex: 1.25; min-width: 0; }
+    .d-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 3px; }
+    .d-badge { min-width: 24px; height: 24px; border-radius: 12px; font-size: 12px; font-weight: 800; color: #0b1120; display: flex; align-items: center; justify-content: center; padding: 0 6px; }
+    .d-title { font-size: 15px; font-weight: 700; color: var(--gold); line-height: 1.45; }
+    .chip { font-size: 11.5px; padding: 1px 8px; border-radius: 99px; border: 1px solid; font-weight: 600; white-space: nowrap; }
+    .d-role { font-size: 13.5px; color: #7dd3fc; font-weight: 700; margin: 2px 0 3px; }
+    .d-role:empty { display: none; }
+    .d-desc { font-size: 13px; color: #e2e8f0; line-height: 1.65; }
+    .d-grid { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 7px; }
+    .d-grid:empty { display: none; }
+    .d-block h4 { font-size: 11.5px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+    .steps { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+    .step { font-size: 12px; color: #e2e8f0; padding: 2px 8px; border-radius: 7px; background: rgba(56,189,248,0.1); border: 1px solid rgba(56,189,248,0.28); }
+    .step b { color: #7dd3fc; margin-right: 3px; }
+    .arrow { color: #64748b; font-size: 12px; }
+    .io { font-size: 12.5px; color: #a7f3d0; padding: 3px 9px; border-radius: 7px; background: rgba(16,185,129,0.1); border: 1px solid rgba(16,185,129,0.3); display: inline-block; }
+
+    .d-fx { flex: 1; min-width: 300px; max-width: 560px; padding: 8px 12px; border-radius: 12px; background: rgba(2,6,23,0.55); border: 1px solid rgba(168,85,247,0.35); }
+    .d-fx:empty { display: none; }
+    .d-fx h4 { font-size: 12px; color: #d8b4fe; font-weight: 700; margin-bottom: 5px; }
+    .fx-row { padding: 4px 0; border-top: 1px dashed rgba(148,163,184,0.18); overflow-x: auto; overflow-y: hidden; }
+    .fx-row:first-of-type { border-top: none; padding-top: 2px; }
+    .fx-row .fx-n { display: block; font-size: 11.5px; color: #94a3b8; margin-top: 3px; line-height: 1.5; }
+    .fx-n .math { font-size: 1.05em; color: #cbd5e1; }
+    .fx-row .math { font-size: 16px; }
+
+    .d-side { flex-shrink: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 7px; }
+    .coord-pill { padding: 6px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 700; color: #38bdf8; background: rgba(15,23,42,0.9); border: 1px solid rgba(56,189,248,0.4); max-width: 260px; text-align: right; }
+    .tour { display: flex; gap: 5px; }
+    .tour button { padding: 6px 10px; border-radius: 8px; font-size: 12.5px; font-weight: 700; font-family: inherit; color: #e2e8f0; background: rgba(30,41,59,0.85); border: 1px solid var(--border); cursor: pointer; white-space: nowrap; }
+    .tour button:hover { border-color: rgba(250,204,21,0.6); color: #fff; }
+    .tour button.on { background: var(--gold); color: #0f172a; border-color: var(--gold); }
+    .t-prog { font-size: 11.5px; color: var(--muted); }
+    .t-bar { width: 210px; height: 4px; border-radius: 4px; background: rgba(148,163,184,0.2); overflow: hidden; }
+    .t-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #38bdf8, #facc15); transition: width .3s; }
+
+    /* ---------- 数学公式排版（TeX 子集 → HTML） ---------- */
+    .math { font-family: 'Cambria Math', 'STIX Two Math', 'Latin Modern Math', 'Times New Roman', serif; font-size: 15px; color: #f8fafc; white-space: nowrap; line-height: 1.25; display: inline-block; vertical-align: middle; }
+    .math i { font-style: italic; }
+    .math .rm { font-style: normal; }
+    .math .zh { font-family: 'Microsoft YaHei', 'PingFang SC', sans-serif; font-size: .82em; font-style: normal; }
+    .math .bin { margin: 0 .24em; }
+    .math .rel { margin: 0 .32em; }
+    .math .pun { margin-right: .24em; }
+    .math sup, .math sub { font-size: .68em; line-height: 0; }
+    .math sup { vertical-align: .62em; }
+    .math sub { vertical-align: -.28em; }
+    .math .ss { display: inline-flex; flex-direction: column; vertical-align: middle; font-size: .68em; line-height: 1.05; margin-left: 1px; }
+    .math .fr { display: inline-flex; flex-direction: column; vertical-align: middle; text-align: center; margin: 0 .16em; }
+    .math .fr > span { padding: 0 .22em; line-height: 1.2; }
+    .math .fr > span:first-child { border-bottom: 1px solid currentColor; padding-bottom: .06em; }
+    .math .fr > span:last-child { padding-top: .06em; }
+    .math .fr .fr { font-size: .88em; }
+    .math .sq { white-space: nowrap; display: inline-flex; align-items: stretch; vertical-align: middle; }
+    .math .sq > .rad { font-size: 1.12em; line-height: 1; align-self: flex-end; }
+    .math .sq > .sqc { border-top: 1px solid currentColor; padding: .08em .12em 0; margin-left: -1px; }
+    .math .bigop { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 .12em; line-height: 1; }
+    .math .bigop .opc { font-size: 1.45em; line-height: 1.05; }
+    .math .bigop .lim { font-size: .62em; line-height: 1.1; }
+    .math .dl { font-size: 1.15em; }
+    .math .lr { display: inline-flex; align-items: center; vertical-align: middle; }
+    .math .lr.tall > .dl { font-size: 1.65em; font-weight: 200; line-height: 0.85; margin: 0 1px; }
+    .math .acc { display: inline-block; position: relative; }
+    .math .acc::before { content: '^'; position: absolute; left: 0; right: 0; top: -.44em; text-align: center; font-style: normal; font-size: .82em; }
+    .math .ovl { border-top: 1px solid currentColor; }
+    .d-desc .math, .step .math, .io .math, #tip .math { font-size: 1.12em; color: inherit; }
+
+    /* 悬停提示 */
+    #tip {
+      position: fixed; z-index: 30; pointer-events: none; max-width: 340px; padding: 9px 12px; border-radius: 10px;
+      background: rgba(2,6,23,0.95); border: 1px solid rgba(56,189,248,0.45); box-shadow: 0 10px 28px rgba(0,0,0,0.5);
+      font-size: 12.5px; line-height: 1.5; color: #e2e8f0; display: none;
+    }
+    #tip .t1 { font-weight: 700; color: #fde68a; margin-bottom: 2px; }
+    #tip .t2 { color: #7dd3fc; font-weight: 600; }
+    #tip .t3 { color: #94a3b8; font-size: 11.5px; margin-top: 3px; }
+
+    @media (max-width: 1300px) {
+      .d-fx { min-width: 260px; }
+      .right { width: 250px; }
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas3d"></canvas>
+  <button class="panel tb" id="zen-exit" title="退出沉浸模式 (F / Esc)">✕ 退出沉浸 (F)</button>
+
+  <div class="ui">
+    <div class="topbar panel">
+      <div class="brand">🧊 LLM 3D 解剖图</div>
+      <div class="tabs" id="tabs"></div>
+      <div class="top-acts">
+        <button class="tb on" id="btn-tools" title="显示/隐藏视角工具栏">🎛 工具</button>
+        <button class="tb" id="btn-left" title="显示/隐藏左侧图例">◧ 图例</button>
+        <button class="tb on" id="btn-right" title="显示/隐藏右侧清单">◨ 清单</button>
+        <button class="tb" id="btn-bottom" title="展开/收起底部详情与公式 (D)">⬓ 详情</button>
+        <button class="tb" id="btn-zen" title="全屏沉浸观看 3D 模型 (F)">⛶ 沉浸</button>
+      </div>
+    </div>
+
+    <div class="center">
+      <div id="stage"></div>
+
+      <div class="toolbar panel" id="toolbar">
+        <button class="tb" data-view="iso" title="默认斜视角">🧊 斜视</button>
+        <button class="tb" data-view="front" title="正对大楼，最适合读标签">▣ 正视</button>
+        <button class="tb" data-view="side" title="从侧面看挂载件的前后关系">◨ 侧视</button>
+        <button class="tb" data-view="top" title="从上往下俯瞰">⬒ 俯视</button>
+        <span class="sep"></span>
+        <button class="tb" id="btn-rotate">⟳ 自动旋转</button>
+        <button class="tb on" id="btn-flow" title="按步骤顺序 ①→②→③ 播放传输路线">▶ 顺序流动</button>
+        <label class="tb-range">楼层间距 <input type="range" id="explode" min="0.9" max="2" step="0.05" value="1.3" /></label>
+        <span class="sep"></span>
+        <div class="seg" id="label-mode">
+          <button data-lm="full" class="active" title="外置标注：名称 + 一句话作用">外置标注</button>
+          <button data-lm="name" title="只显示精简名称">精简名称</button>
+          <button data-lm="off" title="只显示编号，对照右侧清单">仅编号</button>
+        </div>
+        <span class="sep"></span>
+        <button class="tb" id="btn-reset">⟲ 重置</button>
+      </div>
+
+      <div class="left panel collapsed" id="left">
+        <h3>🧭 一眼破除空间迷思 <small>点击条目跳转视图</small></h3>
+        <div class="legend-item" data-mode="compare" data-key="tf"><span class="dot" style="background:#0d9488"></span><div><b>大楼本体 = Transformer</b>：左为老版双塔（T5），右为现代单塔（GPT / LLaMA / DeepSeek）。LLM 肚子里 100% 全是它！</div></div>
+        <div class="legend-item" data-mode="pretrain" data-key="pre"><span class="dot" style="background:#7c3aed"></span><div><b>预训练位置 = 全楼承重墙</b>：重点把 99% 世界知识刻进每层的 <b>SwiGLU / MoE 知识大厅</b>。</div></div>
+        <div class="legend-item" data-mode="sft" data-key="sft"><span class="dot" style="background:#e11d48"></span><div><b>SFT / DPO / GRPO = 屋顶 LM Head</b>：不改大楼结构，在 1 楼加 Mask 屏蔽提问 / 环境，在屋顶结算概率。</div></div>
+        <div class="legend-item" data-mode="lora" data-key="lora"><span class="dot" style="background:#f97316"></span><div><b>LoRA 位置 = 外墙沙漏旁路</b>：冰封整栋主楼，只在每层矩阵侧壁挂 <b>A→B 小漏斗</b>。</div></div>
+        <div class="legend-item" data-mode="ppo" data-key="ppo"><span class="dot" style="background:#eab308"></span><div><b>PPO 位置 = 克隆 4 栋楼 + 换屋顶</b>：把 RM 和 Critic 屋顶的词表头拆掉，换成 <b>1 分标量打分头</b>！</div></div>
+        <div class="legend-item" data-mode="infer" data-key="kv"><span class="dot" style="background:#06b6d4"></span><div><b>KV Cache 位置 = 注意力侧边抽屉</b>：仅推理 / 采样时挂在每层 Attention 旁存历史 K/V。</div></div>
+
+        <div class="sec-gap"></div>
+        <h3>🎨 颜色语言</h3>
+        <div class="colors">
+          <div><i style="background:#0d9488"></i>注意力厅</div>
+          <div><i style="background:#7c3aed"></i>FFN / MoE 知识库</div>
+          <div><i style="background:#0284c7"></i>1 楼输入</div>
+          <div><i style="background:#e11d48"></i>屋顶 LM Head</div>
+          <div><i style="background:#10b981"></i>残差直通井</div>
+          <div><i style="background:#d97706"></i>跨塔桥 / 知识写入</div>
+          <div><i style="background:#f97316"></i>LoRA 旁路</div>
+          <div><i style="background:#06b6d4"></i>KV Cache 抽屉</div>
+          <div><i style="background:#eab308"></i>标量打分头</div>
+          <div><i style="background:rgba(96,165,250,0.45);border:1px solid #93c5fd"></i>冻结（半透明）</div>
+          <div><i style="background:transparent;border:1px dashed #cbd5e1"></i>省略的重复层</div>
+          <div><i style="background:#475569"></i>外部数据 / 环境</div>
+        </div>
+
+        <h3>⌨️ 操作</h3>
+        <ul class="tips">
+          <li><b>左拖拽</b> 旋转　<b>右键 / Shift+拖拽</b> 平移　<b>滚轮</b> 缩放</li>
+          <li><b>悬停</b> 楼层：即时显示“它是干什么的”</li>
+          <li><b>单击</b> 楼层 / 标签 / 清单：展开底部详情与公式</li>
+          <li><b>← / →</b> 上一层 / 下一层　<b>空格</b> 自动讲解</li>
+          <li><b>D</b> 展开/收起详情　<b>F</b> 沉浸全屏　<b>0 ~ 7</b> 切换视图</li>
+          <li><b>Esc</b> 退出沉浸/取消选中　<b>R / 双击</b> 重置视角</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="right panel" id="right">
+      <div class="r-head">
+        <b>🏢 楼层清单（自下而上 = 数据流向）</b>
+        <div id="r-count"></div>
+      </div>
+      <div class="r-list" id="r-list"></div>
+    </div>
+
+    <div class="bottom panel compact" id="bottom">
+      <div class="detail">
+        <div class="d-main">
+          <div class="d-head">
+            <span class="d-badge" id="d-badge" style="display:none"></span>
+            <span class="d-title" id="d-title"></span>
+            <span class="chip" id="d-state" style="display:none"></span>
+          </div>
+          <div class="d-role" id="d-role"></div>
+          <div class="d-desc" id="d-desc"></div>
+          <div class="d-grid" id="d-grid"></div>
+        </div>
+        <div class="d-fx" id="d-fx"></div>
+      </div>
+      <div class="d-side">
+        <div class="coord-pill" id="d-coord"></div>
+        <button id="btn-bot-toggle" class="bot-toggle" title="展开/收起详情与公式 (D)">📐 展开公式与详情 ▴</button>
+        <div class="tour">
+          <button id="t-prev" title="上一层 (←)">◀ 上一层</button>
+          <button id="t-play" title="自动逐层讲解 (空格)">▶ 逐层讲解</button>
+          <button id="t-next" title="下一层 (→)">下一层 ▶</button>
+        </div>
+        <div class="t-bar"><i id="t-bar"></i></div>
+        <div class="t-prog" id="t-prog"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="tip"></div>
+
+  <script>
+    const R = String.raw;
+
+    /* =====================================================================
+     * 0. 迷你 TeX → HTML 公式排版器（离线可用，支持分式/根号/上下标/求和/希腊字母）
+     * ===================================================================== */
+    const TEX_SYM = {
+      alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ε', varepsilon: 'ε', theta: 'θ', Theta: 'Θ', lambda: 'λ', mu: 'μ',
+      pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'φ', omega: 'ω', Sigma: 'Σ', Delta: 'Δ', nabla: '∇', partial: '∂',
+      cdot: '·', times: '×', odot: '⊙', oplus: '⊕', pm: '±', div: '÷',
+      le: '≤', ge: '≥', leq: '≤', geq: '≥', neq: '≠', approx: '≈', sim: '∼', propto: '∝', in: '∈', equiv: '≡', ll: '≪', gg: '≫',
+      to: '→', rightarrow: '→', leftarrow: '←', Rightarrow: '⇒', top: '⊤', infty: '∞', ldots: '…', cdots: '⋯',
+      langle: '⟨', rangle: '⟩', mid: '|', Vert: '‖', prime: '′', lt: '<', gt: '>'
+    };
+    const TEX_REL = new Set(['le', 'ge', 'leq', 'geq', 'neq', 'approx', 'sim', 'propto', 'in', 'equiv', 'll', 'gg', 'mid', 'Vert', 'to', 'rightarrow', 'leftarrow', 'Rightarrow']);
+    const TEX_BIN = new Set(['cdot', 'times', 'odot', 'oplus', 'pm', 'div']);
+    const TEX_FN = new Set(['log', 'exp', 'min', 'max', 'sin', 'cos', 'arg', 'softmax', 'KL', 'mean', 'std', 'clip']);
+    const TEX_CAL = { L: 'ℒ', F: 'ℱ', N: '𝒩', D: '𝒟' };
+    const TEX_BB = { E: '𝔼', R: 'ℝ', 1: '𝟙' };
+    function escH(s) { return String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch])); }
+
+    function tex(src) {
+      let i = 0;
+      const s = src;
+      const ws = () => { while (s[i] === ' ') i++; };
+      const rawGroup = () => {
+        ws();
+        if (s[i] !== '{') return s[i++] || '';
+        let depth = 0, out = '';
+        i++;
+        while (i < s.length) { if (s[i] === '{') depth++; else if (s[i] === '}') { if (depth === 0) break; depth--; } out += s[i++]; }
+        i++;
+        return out;
+      };
+      const readDelim = () => {
+        ws();
+        if (i >= s.length) return '';
+        let d = s[i++];
+        if (d === '\\') {
+          if (i < s.length && /[A-Za-z]/.test(s[i])) {
+            let cmd = '';
+            while (i < s.length && /[A-Za-z]/.test(s[i])) cmd += s[i++];
+            return TEX_SYM[cmd] || cmd;
+          }
+          d = s[i++] || '';
+          if (d === '|') return '‖';
+          return escH(d);
+        }
+        if (d === '.') return '';
+        return escH(d);
+      };
+      const group = () => { ws(); if (s[i] === '{') { i++; const o = seq('}'); i++; return o; } return atom(); };
+      const seq = end => { let o = ''; while (i < s.length && s[i] !== end) o += item(); return o; };
+      const word = (w, cls = 'rm') => `<span class="${cls}">${escH(w)}</span>`;
+
+      function atom() {
+        const ch = s[i];
+        if (ch === undefined) return '';
+        if (ch === '\\') {
+          i++;
+          let name = '';
+          while (i < s.length && /[A-Za-z]/.test(s[i])) name += s[i++];
+          if (!name) {
+            const c = s[i++];
+            if (c === ',') return '\u2009';
+            if (c === ';' || c === ' ') return '\u2005';
+            if (c === '!') return '';
+            if (c === '|') return '<span class="rel">‖</span>';
+            return escH(c);
+          }
+          switch (name) {
+            case 'frac': case 'dfrac': case 'tfrac': { const a = group(), b = group(); return `<span class="fr"><span>${a}</span><span>${b}</span></span>`; }
+            case 'sqrt': { const a = group(); return `<span class="sq"><span class="rad">√</span><span class="sqc">${a}</span></span>`; }
+            case 'hat': case 'widehat': { const a = group(); return `<span class="acc">${a}</span>`; }
+            case 'bar': case 'overline': { const a = group(); return `<span class="ovl">${a}</span>`; }
+            case 'text': case 'textrm': case 'mathrm': case 'operatorname': case 'textbf': {
+              const t = rawGroup();
+              return /[\u4e00-\u9fff]/.test(t) ? word(t, 'zh') : word(t);
+            }
+            case 'mathcal': { const t = rawGroup(); return escH(TEX_CAL[t] || t); }
+            case 'mathbb': { const t = rawGroup(); return escH(TEX_BB[t] || t); }
+            case 'left': {
+              const d1 = readDelim();
+              let inner = '';
+              while (i < s.length) {
+                ws();
+                if (s.slice(i, i + 6) === '\\right' && (i + 6 >= s.length || !/[A-Za-z]/.test(s[i + 6]))) {
+                  i += 6;
+                  break;
+                }
+                inner += item();
+              }
+              const d2 = readDelim();
+              const tall = /class="(fr|bigop|sq)"/.test(inner);
+              return `<span class="lr${tall ? ' tall' : ''}">${d1 ? `<span class="dl">${d1}</span>` : ''}<span class="lrc">${inner}</span>${d2 ? `<span class="dl">${d2}</span>` : ''}</span>`;
+            }
+            case 'right': return readDelim();
+            case 'big': case 'Big': case 'bigg': case 'Bigg': case 'bigl': case 'bigr': case 'Bigl': case 'Bigr': {
+              const d = readDelim();
+              return d ? `<span class="dl">${d}</span>` : '';
+            }
+            case 'quad': return '\u2003';
+            case 'qquad': return '\u2003\u2003';
+            case 'sum': case 'prod': {
+              const op = name === 'sum' ? '∑' : '∏';
+              let lo = '', hi = '';
+              for (let k = 0; k < 2; k++) {
+                ws();
+                if (s[i] === '_') { i++; lo = group(); } else if (s[i] === '^') { i++; hi = group(); }
+              }
+              return `<span class="bigop">${hi ? `<span class="lim">${hi}</span>` : ''}<span class="opc">${op}</span>${lo ? `<span class="lim">${lo}</span>` : ''}</span>`;
+            }
+          }
+          if (TEX_SYM[name]) {
+            const v = escH(TEX_SYM[name]);
+            if (TEX_REL.has(name)) return `<span class="rel">${v}</span>`;
+            if (TEX_BIN.has(name)) return `<span class="bin">${v}</span>`;
+            return /^[a-z]/.test(name) && name.length > 1 && /[α-ω]/.test(TEX_SYM[name]) ? `<i>${v}</i>` : v;
+          }
+          if (TEX_FN.has(name)) return word(name) + '\u2009';
+          return word(name);
+        }
+        if (ch === '{') { i++; const o = seq('}'); i++; return o; }
+        if (/[A-Za-z]/.test(ch)) { i++; return `<i>${ch}</i>`; }
+        if (/[0-9.]/.test(ch)) { let n = ''; while (i < s.length && /[0-9.]/.test(s[i])) n += s[i++]; return n; }
+        i++;
+        if (ch === ' ') return '';
+        if (ch === '~') return '\u2005';
+        if (ch === '+') return '<span class="bin">+</span>';
+        if (ch === '-') return '<span class="bin">−</span>';
+        if (ch === '=') return '<span class="rel">=</span>';
+        if (ch === '<' || ch === '>') return `<span class="rel">${escH(ch)}</span>`;
+        if (ch === ',') return '<span class="pun">,</span>';
+        if (ch === ':' ) return '<span class="rel">:</span>';
+        if (/[\u4e00-\u9fff（），、：]/.test(ch)) { let t = ch; while (i < s.length && /[\u4e00-\u9fff（），、：]/.test(s[i])) t += s[i++]; return word(t, 'zh'); }
+        return escH(ch);
+      }
+      function item() {
+        let base = atom(), sup = null, sub = null;
+        for (let k = 0; k < 2; k++) {
+          ws();
+          if (s[i] === '^') { i++; sup = group(); }
+          else if (s[i] === '_') { i++; sub = group(); }
+        }
+        if (sup !== null && sub !== null) return `${base}<span class="ss"><span>${sup}</span><span>${sub}</span></span>`;
+        if (sup !== null) return `${base}<sup>${sup}</sup>`;
+        if (sub !== null) return `${base}<sub>${sub}</sub>`;
+        return base;
+      }
+      let out = '';
+      try { while (i < s.length) out += item(); } catch (e) { out = escH(src); }
+      return `<span class="math">${out}</span>`;
+    }
+    /* 文本中用 $...$ 包裹的行内公式 */
+    function rich(t) {
+      return String(t || '').split('$').map((part, k) => (k % 2 ? tex(part) : escH(part))).join('');
+    }
+    const F = (t, n) => ({ t, n });
+
+    /* =====================================================================
+     * 1. 视图（模式）定义
+     * ===================================================================== */
+    const MODES = [
+      { id: 'all', label: '全景总图', legend: 'tf', title: '核心真相：Transformer 就是整栋大楼本身！预训练 / 后训练不是新模块，而是在不同时间改写大楼不同部位的数字', desc: '左翼展示【2017 老版双塔大模型（Encoder + Decoder + 跨塔桥）】，右翼展示【现代 Decoder-Only 单塔大模型】，以及 KV Cache 抽屉、LoRA 外墙旁路、PPO 换头槽位的精确物理挂载点。', coord: '空间坐标：全景解剖总览',
+        fx: [F(R`\mathrm{Attention}(Q,K,V) = \mathrm{softmax}\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V`, '每座楼每一层的注意力厅都在做这一件事'),
+             F(R`x_{l+1} = x_l + \mathcal{F}(\mathrm{RMSNorm}(x_l))`, '现代单塔每个子层的统一写法（Pre-Norm 残差）')] },
+      { id: 'compare', label: '双塔 vs 单塔', legend: 'tf', title: '架构进化：老版双塔（左塔双向读题 + 右塔生成 + Cross-Attention）→ 现代纯单塔（Pre-Norm 直通井 + RoPE + GQA/MLA + SwiGLU/MoE）', desc: '老版参数分裂在两座塔且 Post-LN 堵死残差高速路；现代新版砍掉左塔与跨塔桥，100% 参数集中在一座高塔内，天然适配万物续写与多轮 Agent 前缀缓存。', coord: '架构对比：双塔 vs 单塔',
+        fx: [F(R`\text{老版 Post-LN：}\; x_{l+1} = \mathrm{LN}(x_l + \mathcal{F}(x_l))`, 'LN 挡在主干上，梯度每层都要穿过它'),
+             F(R`\text{现代 Pre-Norm：}\; x_{l+1} = x_l + \mathcal{F}(\mathrm{RMSNorm}(x_l))`, '主干是纯加法，梯度 1:1 直达底层')] },
+      { id: 'pretrain', label: '预训练', legend: 'pre', title: '预训练空间位置：【1 楼涌入万亿文本 → 屋顶 LM Head 每个词算猜词误差 → 金色梯度刷遍全楼 100% 矩阵】', desc: '刚建好的 Transformer 大楼内部全是随机数字；预训练通过自回归 Next-Token 预测，把全人类百科知识与代码逻辑刻进每一层 Attention 与 FFN/MoE 承重墙里。', coord: '作用区：全楼 100% 权重 + 屋顶 LM 头',
+        fx: [F(R`\mathcal{L}_{\text{PT}} = -\frac{1}{T}\sum_{t=1}^{T}\log P_{\theta}(x_t \mid x_{<t})`, '每个位置都预测下一个词，所有位置都计分')] },
+      { id: 'sft', label: 'SFT 微调', legend: 'sft', title: 'SFT 空间位置：【大楼零件零新增！1 楼对提问打灰色掩码（Mask = −100）+ 屋顶仅对金色回答算 Loss】', desc: '还是同一座预训练好的大楼，喂入几万条对话模板，屏蔽 User 提问扣分，温和微调全楼参数，唤醒“听懂指令”和“输出结束符停下”的开关。', coord: '作用区：1 楼 Mask 过滤 + 屋顶局部 Loss',
+        fx: [F(R`\mathcal{L}_{\text{SFT}} = -\frac{1}{|\mathcal{A}|}\sum_{t \in \mathcal{A}}\log P_{\theta}(y_t \mid x, y_{<t})`, '𝒜 = 回答 Token 的位置集合；提问位置的标签为 −100，不计分')] },
+      { id: 'lora', label: 'LoRA 旁路', legend: 'lora', title: 'LoRA 精确空间位置：【主楼全部结冰锁死（省掉巨量优化器显存）→ 仅训练每层矩阵侧壁悬挂的橙色沙漏管道 A→B】', desc: 'A 漏斗负责把 4096 维压成 r = 8 维（随机初始化），B 漏斗负责还原回 4096 维（全 0 初始化）；训练完直接合并进主楼承重墙，线上推理零额外延迟！', coord: '作用区：各层矩阵外墙并联旁路',
+        fx: [F(R`h = W_0 x + \frac{\alpha}{r} B A x`, R`$W_0$ 冻结；只训练 $A$、$B$`),
+             F(R`A \in \mathbb{R}^{r \times d},\; B \in \mathbb{R}^{d \times r},\; r \ll d`, R`$A$ 随机初始化、$B = 0$，起步时旁路输出恰好为 $0$`),
+             F(R`W_{\text{new}} = W_0 + \frac{\alpha}{r} B A`, '训练结束后合并回主墙，推理零额外延迟')] },
+      { id: 'ppo', label: 'PPO 四楼', legend: 'ppo', title: 'PPO 精确空间位置：【现代单塔克隆出 4 栋并排大楼】+ 拆掉 3 号 RM、4 号 Critic 的屋顶换成【1 分标量打分头】！', desc: '1 号 Actor（原装词表头 · 训练）+ 2 号 Ref（冰封 · 栓 KL 牵狗绳防刷分作弊）+ 3 号 Reward（换金色总分屋顶 · 冰封）+ 4 号 Critic（换紫色预估屋顶 · 训练算优势）。', coord: '作用区：并排 4 栋楼 + 拆换 3/4 号屋顶',
+        fx: [F(R`\mathcal{L}^{\text{CLIP}} = \mathbb{E}_t\left[\min\left(\rho_t \hat{A}_t,\; \mathrm{clip}(\rho_t, 1-\epsilon, 1+\epsilon)\hat{A}_t\right)\right] - \beta\,\mathrm{KL}(\pi_{\theta} \| \pi_{\text{ref}})`, R`Actor 的训练目标：$\mathrm{clip}$ 是 $\pm 20\%$ 安全刹车，$\mathrm{KL}$ 是牵狗绳`),
+             F(R`\rho_t = \frac{\pi_{\theta}(a_t \mid s_t)}{\pi_{\text{old}}(a_t \mid s_t)}`, '新旧策略对同一个词的概率比')] },
+      { id: 'dpo_grpo', label: 'DPO / GRPO', legend: 'sft', title: 'DPO / GRPO & Agentic RL 位置：【砍掉换头大楼回归单楼】+ 右侧外接【Agent Harness 隔离沙箱】', desc: 'DPO 用好坏概率差抵消掉奖励模型；GRPO 对同一题连答 8 份、比组内均分踢掉 Critic；Agentic RL 把工具返回的 Observation 在 1 楼屏蔽梯度，靠沙箱单测真假打分进化！', coord: '作用区：原装主楼 ↔ Harness 外部沙箱',
+        fx: [F(R`\mathcal{L}_{\text{DPO}} = -\log\sigma\left(\beta\log\frac{\pi_{\theta}(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta\log\frac{\pi_{\theta}(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)}\right)`, R`$y_w$ = 好回答，$y_l$ = 坏回答；不需要奖励模型`),
+             F(R`\hat{A}_i = \frac{r_i - \mathrm{mean}(r_1, \ldots, r_G)}{\mathrm{std}(r_1, \ldots, r_G)}`, R`GRPO：同题 $G$ 份回答比组内均分，不需要 Critic`)] },
+      { id: 'infer', label: '推理 & KV', legend: 'kv', title: '线上推理与 KV Cache 位置：【全楼权重焊死】+ 每层 Attention 房间右侧挂载【青色 KV Cache 显存抽屉柜】', desc: 'Prefill 阶段整段 Prompt 并行刷过填满每层抽屉；Decode 阶段每次只进 1 个新词小球，去每层抽屉拉取历史 K/V 飞速上楼（历史 Q 用完即扔绝不入柜）！', coord: '作用区：每层 Attention 右侧显存仓',
+        fx: [F(R`\text{Bytes} = 2 \times L \times (n_{kv} \cdot d_k) \times \text{精度字节} \times S \times B`, R`$2$ = $K$ 和 $V$ 各一份；$L$ 层数，$S$ 序列长度，$B$ 批大小`),
+             F(R`p_i = \frac{\exp(z_i / \tau)}{\sum_{j}\exp(z_j / \tau)}`, R`屋顶采样：温度 $\tau$ 越低越确定，越高越发散`)] }
+    ];
+
+    const VIEWS = {
+      iso:   { yaw: -0.32, pitch: 0.26 },
+      front: { yaw: 0.0,   pitch: 0.05 },
+      side:  { yaw: -1.05, pitch: 0.22 },
+      top:   { yaw: -0.25, pitch: 1.05 }
+    };
+
+    const ST = {
+      train:  { t: '🔥 训练更新', i: '🔥', c: '#fb923c' },
+      frozen: { t: '❄️ 冻结不更新', i: '❄️', c: '#7dd3fc' },
+      infer:  { t: '⚡ 推理只读', i: '⚡', c: '#22d3ee' },
+      none:   { t: '∅ 无参数', i: '∅', c: '#94a3b8' },
+      data:   { t: '📦 数据 / 外部', i: '📦', c: '#a3e635' },
+      arch:   { t: '📐 结构', i: '📐', c: '#cbd5e1' },
+      ghost:  { t: '⋮ 省略层', i: '⋮', c: '#94a3b8' }
+    };
+
+    /* 楼层高度（布局单位，y 向上；最终乘以“楼层间距”系数） */
+    const MY = { emb: 16, attn: [56, 134], ffn: [92, 170], more: 210, norm: 240, head: 268, top: 318 };
+    const OY = { emb: 16, attn: [58, 134], ffn: [94, 170], more: 208, mem: 244 };
+    const DY = { emb: 16, self: [56, 158], cross: [88, 190], ffn: [120, 222], more: 256, head: 288 };
+
+    /* ---------- 公用公式片段 ---------- */
+    const FX = {
+      attn: F(R`\mathrm{Attention}(Q,K,V) = \mathrm{softmax}\left(\frac{QK^{\top}}{\sqrt{d_k}} + M\right)V`, R`$M$ 为因果掩码：未来位置填 $-\infty$`),
+      rms: F(R`\mathrm{RMSNorm}(u) = \frac{u}{\sqrt{\frac{1}{d}\sum_{j} u_j^2 + \epsilon}} \odot \gamma`, '只除均方根、不减均值，比 LayerNorm 更省'),
+      rope: F(R`(R_m q_m)^{\top}(R_n k_n) = q_m^{\top} R_{n-m}\, k_n`, R`RoPE：点积只取决于相对距离 $n - m$`),
+      res: F(R`x_{l+1} = x_l + \mathcal{F}(\mathrm{RMSNorm}(x_l))`, 'Pre-Norm 残差：主干纯加法'),
+      swiglu: F(R`\mathrm{FFN}(x) = \left(\mathrm{SiLU}(xW_{\text{gate}}) \odot xW_{\text{up}}\right)W_{\text{down}}`, R`中间维度约为 $\frac{8}{3}d$，三个矩阵、无偏置`),
+      moe: F(R`y = \sum_{i \in \mathrm{TopK}} g_i(x)\, E_i(x)`, R`MoE：路由器只激活 $\mathrm{Top}\text{-}k$ 个专家`),
+      head: F(R`P(x_{t+1} \mid x_{\le t}) = \mathrm{softmax}(h_L W_{\text{vocab}})`, '最后一层隐状态 → 词表概率'),
+      kv: F(R`\text{Bytes} = 2 \times L \times (n_{kv} \cdot d_k) \times \text{精度字节} \times S \times B`, R`$2$ = $K$、$V$ 各存一份（不存 $Q$）`),
+      lora: F(R`h = W_0 x + \frac{\alpha}{r} B A x`, R`$A \in \mathbb{R}^{r \times d}$ 随机初始化，$B \in \mathbb{R}^{d \times r}$ 全 $0$ 初始化`),
+      scalar: F(R`r_{\phi}(x, y) = h_T\, w^{\top},\quad w \in \mathbb{R}^{d}`, '取最后一个 Token 的隐状态，线性映射成 1 个分数'),
+      postln: F(R`x_{l+1} = \mathrm{LN}(x_l + \mathcal{F}(x_l))`, 'Post-LN：LN 位于残差相加之后'),
+      mha: F(R`\mathrm{Attention}(Q,K,V) = \mathrm{softmax}\left(\frac{QK^{\top}}{\sqrt{d_k}}\right)V`, '编码器不加掩码，双向全可见'),
+      pe: F(R`PE_{(pos, 2i)} = \sin\left(\frac{pos}{10000^{2i/d}}\right),\quad PE_{(pos, 2i+1)} = \cos\left(\frac{pos}{10000^{2i/d}}\right)`, '固定正余弦位置波，只在 1 楼加一次'),
+      relu: F(R`\mathrm{FFN}(x) = \max(0,\; xW_1 + b_1)\,W_2 + b_2`, '512 → 2048 → 512'),
+      cross: F(R`\mathrm{CrossAttn} = \mathrm{softmax}\left(\frac{Q_{\text{dec}} K_{\text{enc}}^{\top}}{\sqrt{d_k}}\right)V_{\text{enc}}`, 'Q 来自右塔，K / V 来自左塔顶层'),
+      ce: F(R`\mathcal{L} = -\frac{1}{T}\sum_{t=1}^{T}\log P_{\theta}(x_t \mid x_{<t})`, '自回归交叉熵')
+    };
+
+    /* =====================================================================
+     * 2. 场景构建
+     * ===================================================================== */
+    let SC = null;
+    function B(o) { const b = Object.assign({ alpha: 0.92, z: 0, seq: 500 }, o); SC.boxes.push(b); return b; }
+    function L(o) { SC.links.push(o); }
+    function T(o) { SC.tags.push(o); }
+    const pick = (v, l) => (typeof v === 'function' ? v(l) : v) || {};
+
+    /* ---------- 现代单塔（Decoder-Only）通用构建器 ---------- */
+    function modernTower(o) {
+      const x = o.x, z = o.z || 0, w = o.w || 150, d = o.d || 76, p = o.prefix || 'm', grp = o.grp;
+      const st = o.state || 'arch', co = o.callout || 'left';
+      const fz = st === 'frozen' || st === 'infer';
+      const ic = st === 'frozen' ? '❄️ ' : st === 'infer' ? '⚡ ' : st === 'train' ? '🔥 ' : '';
+      const ov = o.ov || {};
+      const a = fz ? 0.5 : 0.92;
+      const put = (key, base, l) => { const extra = pick(ov[key], l); if (extra.skip) return null; return B(Object.assign(base, extra)); };
+
+      B({ id: p + '-plate', x, y: -4, z, w: w + 64, h: 6, d: d + 32, c: '#10b981', alpha: 0.2 });
+
+      put('emb', {
+        id: p + '-emb', grp, seq: 10, x, y: MY.emb, z, w, h: 24, d, c: '#0284c7', alpha: a, state: st, callout: co,
+        label: ic + 'Embedding 入口', role: '分词 → 向量（不加位置）',
+        title: '【现代单塔 · 1 楼大门】Tokenizer 分词 + 词嵌入 Embedding',
+        desc: 'BPE 分词器把文本切成 Token（词表 3.2 万 ~ 15 万），再查嵌入表把每个 Token 变成 4096 维向量。注意：现代模型在这里【不加】位置编码，位置信息交给每一层注意力里的 RoPE 实时注入。预训练 / SFT / RL / 推理全部从这扇门进入。',
+        steps: ['文本 → BPE 分词 → Token ID', '查嵌入表 $E \\in \\mathbb{R}^{V \\times d}$', '得到每个 Token 的向量 $h_0$'],
+        io: 'Token ID [n] → 隐状态 [n × 4096]', coord: '现代单塔 1 楼地基',
+        fx: [F(R`h_0 = E[\,t_1, t_2, \ldots, t_n\,],\quad E \in \mathbb{R}^{V \times d}`, '查表即可；位置信息不在这里加')]
+      });
+
+      for (let l = 0; l < 2; l++) {
+        put('attn', {
+          id: `${p}-attn-${l}`, grp, seq: 20 + l * 20, x, y: MY.attn[l], z, w, h: 26, d, callout: co,
+          c: fz ? '#38bdf8' : '#0d9488', alpha: a, state: st,
+          label: `${ic}L${l + 1} 注意力 Attention`, role: 'RoPE + GQA：回看上下文',
+          title: `【现代注意力厅 · L${l + 1} 下半层】RMSNorm → RoPE → GQA/MLA → FlashAttention`,
+          desc: '注意力负责让每个词去“回看”前文、挑出相关信息。现代版在每一层实时给 Q / K 施加 RoPE 旋转，让点积天然感知相对距离；GQA / MLA 让多个 Q 头共享少量 K / V 头，KV Cache 显存缩小 4 ~ 8 倍以上；FlashAttention 分块计算，不在显存里写出 n × n 大矩阵。因果掩码保证只能看左边（过去）。',
+          steps: ['RMSNorm 归一化', 'Q / K / V 投影（如 32Q : 8KV）', 'RoPE 旋转 Q、K', '因果掩码注意力', 'O 投影 → 残差 ⊕ 加回主干'],
+          io: '[n × 4096] → [n × 4096]', coord: `现代单塔 L${l + 1} 下半层`,
+          fx: [FX.attn, FX.rope, FX.rms]
+        }, l);
+        put('ffn', {
+          id: `${p}-ffn-${l}`, grp, seq: 30 + l * 20, x, y: MY.ffn[l], z, w, h: 26, d, callout: co,
+          c: fz ? '#60a5fa' : '#7c3aed', alpha: a, state: st,
+          label: `${ic}L${l + 1} 前馈 SwiGLU / MoE`, role: '知识库，约占 2/3 参数',
+          title: `【现代知识大厅 · L${l + 1} 上半层】RMSNorm → SwiGLU 门控前馈 / MoE 稀疏专家`,
+          desc: '前馈网络对每个 Token 独立做“升维 → 门控筛选 → 降维”，约占全模型 2/3 参数。预训练从万亿语料里学到的事实知识（如“巴黎是法国首都”）大部分以键值记忆的形式存在这里。MoE 版本把一个大 FFN 拆成数百个小专家，每个 Token 只激活少数几个，用稀疏计算换超大容量。',
+          steps: ['RMSNorm', '门控升维 4096 → 11008', '降维 11008 → 4096', 'MoE 版：路由选 Top-k 专家', '残差 ⊕ 加回主干'],
+          io: '[n × 4096] → [n × 4096]', coord: `现代单塔 L${l + 1} 上半层`,
+          fx: [FX.swiglu, FX.moe]
+        }, l);
+      }
+
+      put('more', {
+        id: p + '-more', grp, seq: 70, x, y: MY.more, z, w: w - 6, h: 20, d: d - 6, c: '#94a3b8', ghost: true, state: 'ghost', pri: 0.6, callout: co,
+        label: '⋮ L3 ~ L32 同构重复', role: '结构相同、参数不同',
+        title: '【省略的中间楼层】L3 ~ LN：同一结构重复堆叠',
+        desc: '为了看清楚，这里只画出 2 层。真实模型把“注意力 + 前馈”这一对子层原样重复堆叠：LLaMA-3-8B 共 32 层、70B 共 80 层、DeepSeek-V3 共 61 层。每层结构完全相同，但各自拥有独立参数；越往上层，表征越抽象（底层偏语法，高层偏语义与推理）。',
+        coord: '现代单塔 中间楼层（省略）', fx: [FX.res]
+      });
+
+      put('norm', {
+        id: p + '-norm', grp, seq: 80, x, y: MY.norm, z, w: w - 20, h: 14, d: d - 10, c: fz ? '#7dd3fc' : '#14b8a6', alpha: a, state: st, pri: 0.8, callout: co,
+        label: ic + 'Final RMSNorm', role: '出楼前最后归一化',
+        title: '【顶层前的收口】Final RMSNorm',
+        desc: '所有层的残差叠加完后，主干上的数值尺度会越来越大；在交给 LM Head 之前再做一次 RMSNorm，把尺度拉回稳定范围。这是 Pre-Norm 结构必需的“收口”。',
+        io: '[n × 4096] → [n × 4096]', coord: '现代单塔 顶层收口', fx: [FX.rms]
+      });
+
+      put('head', {
+        id: p + '-head', grp, seq: 90, x, y: MY.head, z, w: w + 6, h: 26, d: d + 2, c: '#e11d48', alpha: fz ? 0.62 : 0.94, state: st, callout: co,
+        label: ic + 'LM Head 屋顶', role: '输出下一个词的概率',
+        title: '📍【预训练 / SFT / DPO / GRPO 结算屋顶】LM Head 词表投影层',
+        desc: '把最后一层的 4096 维向量乘以词表矩阵，得到每个候选词的分数（logits），softmax 后就是“下一个词”的概率。预训练 / SFT 在这里算交叉熵；DPO / GRPO 在这里取对数概率；推理在这里做温度采样与 JSON 约束解码。',
+        steps: ['线性投影 4096 → 词表大小', '得到 logits', 'softmax → 下一个词概率'],
+        io: '[n × 4096] → [n × 词表 ≈ 15 万]', coord: '现代单塔 原装屋顶', fx: [FX.head]
+      });
+
+      put('res', {
+        id: p + '-res', grp, seq: 95, x: x - w / 2 - 20, y: 139, z, w: 14, h: 274, d: 24, stretch: true, c: '#10b981', alpha: 0.85, state: 'none', pri: 0.5, callout: co === 'inside' ? 'mid-right' : co, labelBias: 'left',
+        label: '残差直通井', role: '梯度 1:1 直达底层',
+        title: '【现代核心进化】Pre-Norm 残差无遮挡直通井',
+        desc: '每个子层都写成“主干 + 分支”：Norm 只放在分支入口，主干上是纯加法、没有任何 LayerNorm 阻拦。反向传播时梯度可以沿主干 1:1 直达 1 楼，因此能稳定堆到 80 ~ 120 层，也不再依赖冗长的 warmup。',
+        steps: ['分支：Norm → 子层 $\\mathcal{F}$', '主干：纯加法', '梯度沿主干无衰减回传'],
+        io: '贯穿全楼的“隐状态高速公路”', coord: '现代单塔 左侧直通电梯井',
+        fx: [FX.res, F(R`\frac{\partial \mathcal{L}}{\partial x_l} = \frac{\partial \mathcal{L}}{\partial x_L}\left(1 + \frac{\partial}{\partial x_l}\sum_{i=l}^{L-1}\mathcal{F}_i\right)`, '括号里的“1”保证梯度至少原样传回')]
+      });
+    }
+
+    /* ---------- 老版双塔（Encoder–Decoder） ---------- */
+    function oldTowers(ex, dx, coL = 'left', coR = 'mid-left') {
+      const w = 104, d = 64;
+      const gA = '户型A · 左塔 Encoder（2017 老版）', gB = '户型A · 右塔 Decoder（2017 老版）';
+      B({ id: 'o-plate', x: (ex + dx) / 2, y: -4, w: dx - ex + w + 44, h: 6, d: d + 34, c: '#475569', alpha: 0.3 });
+
+      B({ id: 'oe-emb', grp: gA, seq: 10, x: ex, y: OY.emb, w, h: 24, d, c: '#3b82f6', state: 'arch', callout: coL,
+        label: '左塔 1 楼 Embedding + PE', role: '词 → 向量 + 固定位置波',
+        title: '【户型A · 左塔 1 楼】词嵌入 × √d + 正余弦位置编码',
+        desc: '源句（如待翻译的英文）进入左塔：查表得到 512 维向量，乘以 √d 放大后，再加上一次性的 sin / cos 绝对位置波。位置只在这里加一次，层数越深位置信号越被稀释，长文本外推能力差——这是现代模型改用 RoPE 的原因。',
+        steps: ['源句 Token → 查表 512 维', '× √d 放大', '+ 正余弦位置波'], io: '源句 Token [n] → [n × 512]', coord: '老版 Encoder 1 楼',
+        fx: [FX.pe, F(R`x = E[t]\cdot\sqrt{d} + PE`, '词向量放大后与位置波相加')] });
+
+      for (let l = 0; l < 2; l++) {
+        B({ id: `oe-attn-${l}`, grp: gA, seq: 20 + l * 20, x: ex, y: OY.attn[l], w, h: 24, d, c: '#2563eb', state: 'arch', callout: coL,
+          label: `L${l + 1} 双向自注意力`, role: '看全文左右，读懂整句',
+          title: `【户型A · 左塔 L${l + 1}】双向多头自注意力（8 头）+ Post-LN`,
+          desc: '编码器不加掩码，每个词都能同时看到左边和右边的所有词，适合“读懂”源句。缺点：LayerNorm 放在残差相加之后（Post-LN），梯度回传必须穿过每一层的 LN，层数一深就训练不稳、需要很长的 warmup。',
+          steps: ['Q / K / V 投影（8 头）', '双向全可见注意力', '残差 ⊕', 'LayerNorm（挡在主干上）'], io: '[n × 512] → [n × 512]', coord: `老版 Encoder L${l + 1} 下半层`,
+          fx: [FX.mha, FX.postln] });
+        B({ id: `oe-ffn-${l}`, grp: gA, seq: 30 + l * 20, x: ex, y: OY.ffn[l], w, h: 22, d, c: '#4f46e5', state: 'arch', callout: coL,
+          label: `L${l + 1} ReLU 前馈`, role: '逐词升维再降维',
+          title: `【户型A · 左塔 L${l + 1}】ReLU 前馈网络 + Post-LN`,
+          desc: '两层线性 + ReLU：512 → 2048 → 512，对每个位置独立计算；之后同样是残差相加再 LayerNorm。',
+          steps: ['升维 512 → 2048', 'ReLU', '降维 2048 → 512', '残差 ⊕ + LayerNorm'], io: '[n × 512] → [n × 512]', coord: `老版 Encoder L${l + 1} 上半层`,
+          fx: [FX.relu, FX.postln] });
+      }
+      B({ id: 'oe-more', grp: gA, seq: 70, x: ex, y: OY.more, w: w - 6, h: 18, d: d - 6, c: '#94a3b8', ghost: true, state: 'ghost', pri: 0.6, callout: coL,
+        label: '⋮ L3 ~ L6 重复', role: '共 6 层',
+        title: '【省略楼层】Encoder L3 ~ L6', desc: '原版 Transformer 的 Encoder 共 6 层，结构与上面完全相同。', coord: '老版 Encoder 中间层',
+        fx: [F(R`H^{(l)} = \mathrm{Block}_l(H^{(l-1)}),\quad l = 1, \ldots, 6`, '同构堆叠 6 层，参数各自独立')] });
+      B({ id: 'oe-mem', grp: gA, seq: 80, x: ex, y: OY.mem, w, h: 20, d, c: '#d97706', state: 'arch', callout: coL,
+        label: '左塔顶 源句记忆', role: '供右塔查询的 K / V',
+        title: '【户型A · 左塔屋顶】Encoder 输出记忆',
+        desc: '左塔顶层输出的是整句源文的最终表征。右塔每一层的 Cross-Attention 都会把它当作 K / V 反复查询——这正是“双塔”必须同时存在、参数被分裂成两半的原因。',
+        io: '[n × 512] → 提供 K、V', coord: '老版 Encoder 屋顶',
+        fx: [F(R`K = H_{\text{enc}} W_K,\quad V = H_{\text{enc}} W_V`, R`$H_{\text{enc}}$ 为左塔顶层输出`)] });
+
+      B({ id: 'od-emb', grp: gB, seq: 10, x: dx, y: DY.emb, w, h: 24, d, c: '#0d9488', state: 'arch', callout: coR,
+        label: '右塔 1 楼 右移目标词', role: '输入已生成的译文',
+        title: '【户型A · 右塔 1 楼】解码器输入（右移一位）',
+        desc: 'Teacher Forcing：训练时把目标句整体右移一位作为输入（开头补 <BOS>），让第 t 个位置只能根据前 t − 1 个词预测第 t 个词。同样加正余弦位置编码。',
+        io: '目标 Token [m] → [m × 512]', coord: '老版 Decoder 1 楼',
+        fx: [F(R`\text{输入} = [\,\langle\mathrm{BOS}\rangle, y_1, \ldots, y_{m-1}\,]`, R`整体右移一位，预测 $y_1 \ldots y_m$`)] });
+      for (let l = 0; l < 2; l++) {
+        B({ id: `od-self-${l}`, grp: gB, seq: 20 + l * 30, x: dx, y: DY.self[l], w, h: 20, d, c: '#0f766e', state: 'arch', callout: coR,
+          label: `L${l + 1} 掩码自注意力`, role: '只看已生成的词',
+          title: `【户型A · 右塔 L${l + 1} ①】Masked Multi-Head Self-Attention`,
+          desc: '在注意力分数矩阵的上三角填 −∞，softmax 之后未来词的权重恰好为 0，保证生成时不偷看答案。',
+          steps: ['Q / K / V 投影', '上三角填 −∞', 'softmax · V', '残差 ⊕ + LayerNorm'], io: '[m × 512] → [m × 512]', coord: `老版 Decoder L${l + 1} 第 1 子层`,
+          fx: [FX.attn, F(R`M_{ij} = -\infty \quad (j > i)`, '未来位置被屏蔽')] });
+        B({ id: `od-cross-${l}`, grp: gB, seq: 30 + l * 30, x: dx, y: DY.cross[l], w, h: 20, d, c: '#d97706', state: 'arch', callout: coR,
+          label: `L${l + 1} 跨塔注意力`, role: 'Q 查左塔 K/V，对齐原文',
+          title: `【户型A 标志结构 · 右塔 L${l + 1} ②】Cross-Attention 跨塔注意力桥`,
+          desc: 'Q 来自右塔当前层，K / V 来自左塔顶部的源句记忆库。翻译时“现在该对照原文哪个词”就在这里决定。现代 Decoder-Only 已彻底取消此结构：题目和答案拼成一条序列，用普通自注意力就能互相看到。',
+          steps: ['Q ← 右塔当前层', 'K、V ← 左塔顶层', '注意力加权', '残差 ⊕ + LayerNorm'], io: 'Q [m × 512] 查 K/V [n × 512] → [m × 512]', coord: `老版 Decoder L${l + 1} 第 2 子层`,
+          fx: [FX.cross] });
+        B({ id: `od-ffn-${l}`, grp: gB, seq: 40 + l * 30, x: dx, y: DY.ffn[l], w, h: 20, d, c: '#4f46e5', state: 'arch', callout: coR,
+          label: `L${l + 1} ReLU 前馈`, role: '右塔独立加工',
+          title: `【户型A · 右塔 L${l + 1} ③】ReLU 前馈网络`,
+          desc: '与左塔结构相同但参数独立：512 → 2048 → 512。', io: '[m × 512] → [m × 512]', coord: `老版 Decoder L${l + 1} 第 3 子层`, fx: [FX.relu] });
+        L({ order: 1, pts: [[ex + w / 2, OY.mem, 0], [ex + w / 2 + 16, OY.mem, 0], [dx - w / 2 - 16, DY.cross[l], 0], [dx - w / 2, DY.cross[l], 0]], c: '#f59e0b', text: l === 0 ? '① K, V 跨塔供给' : '' });
+      }
+      B({ id: 'od-more', grp: gB, seq: 90, x: dx, y: DY.more, w: w - 6, h: 18, d: d - 6, c: '#94a3b8', ghost: true, state: 'ghost', pri: 0.6, callout: coR,
+        label: '⋮ L3 ~ L6 重复', role: '共 6 层',
+        title: '【省略楼层】Decoder L3 ~ L6', desc: '原版 Decoder 共 6 层，每层都有“掩码自注意力 + 跨塔注意力 + 前馈”三个子层。', coord: '老版 Decoder 中间层',
+        fx: [F(R`H^{(l)} = \mathrm{Block}_l(H^{(l-1)}),\quad l = 1, \ldots, 6`, '同构堆叠 6 层，参数各自独立')] });
+      B({ id: 'od-head', grp: gB, seq: 99, x: dx, y: DY.head, w: w + 4, h: 24, d: d + 2, c: '#e11d48', state: 'arch', callout: coR,
+        label: '右塔屋顶 词表头', role: '输出下一个译文词',
+        title: '【户型A · 右塔屋顶】Linear + Softmax 词表输出头', desc: '把右塔最后一层向量投影到目标语言词表，softmax 得到下一个词的概率。', io: '[m × 512] → [m × 词表]', coord: '老版 Decoder 屋顶',
+        fx: [F(R`P(y_t \mid y_{<t}, x) = \mathrm{softmax}(h_t W_{\text{vocab}})`, R`条件于源句 $x$ 的生成`)] });
+
+      T({ x: (ex + dx) / 2, y: 332, text: '户型A：老版双塔 Transformer', sub: '代表：2017 原版翻译模型 / T5 / BART', c: '#3b82f6' });
+    }
+
+    function extBox(o) { return B(Object.assign({ d: 60, c: '#475569', state: 'data', alpha: 0.88, pri: 0.9 }, o)); }
+
+    /* ---------- 各视图 ---------- */
+    function buildScene(mode) {
+      SC = { boxes: [], links: [], tags: [] };
+
+      if (mode === 'all' || mode === 'compare') {
+        const isAll = mode === 'all';
+        oldTowers(-455, -265, isAll ? 'left' : 'inside', isAll ? 'mid-left' : 'inside');
+        const mx = 190, gM = '户型B · 现代单塔（Decoder-Only）', gP = '📍 训练 / 推理 挂载点';
+        modernTower({ x: mx, grp: gM, prefix: 'm', callout: 'inside' });
+        T({ x: mx + (isAll ? 50 : 0), y: MY.top, text: '户型B：现代单塔 Transformer', sub: '代表：GPT-4 / Claude / LLaMA-3 / Qwen / DeepSeek', c: '#10b981' });
+
+        if (isAll) {
+          const cx = mx + 75 + 68;
+          for (let l = 0; l < 2; l++) {
+            B({ id: `mkv-${l}`, grp: gP, seq: 100 + l * 10, x: cx, y: MY.attn[l], w: 76, h: 22, d: 52, c: '#06b6d4', state: 'infer', pri: 0.85, callout: 'right',
+              label: `KV Cache · L${l + 1}`, role: '缓存历史 K / V',
+              title: '📍【线上推理挂载位】KV Cache 显存抽屉柜',
+              desc: '推理时挂在每层 Attention 旁，存放历史 Token 的 K / V（不存 Q）。新 Token 只需算自己的 Q / K / V，再从抽屉读取全部历史 K / V。多轮对话 / Agent 的 Prefix Cache 命中就发生在这里。',
+              io: '每层随序列长度线性增长', coord: `L${l + 1} Attention 右侧外挂`, fx: [FX.kv] });
+            L({ order: 2, pts: [[mx + 75, MY.attn[l], 0], [cx - 38, MY.attn[l], 0]], c: '#06b6d4' });
+            B({ id: `mlora-${l}`, grp: gP, seq: 101 + l * 10, x: cx, y: MY.ffn[l], w: 76, h: 22, d: 40, c: '#f97316', state: 'train', pri: 0.85, callout: 'right',
+              label: `LoRA 旁路 · L${l + 1}`, role: '只训练 A→B 小矩阵',
+              title: '📍【LoRA 微调挂载位】外墙并联低秩沙漏旁路',
+              desc: '把主楼全部权重冻结，只在线性层旁并联两个小矩阵：A 把 4096 维压到 r = 8 维，B 再还原回 4096 维。可训练参数仅 0.1% ~ 1%；训练完合并回主墙，推理零额外延迟。（实际 LoRA 常挂在注意力 Q / V 投影上，也可挂到 FFN。）',
+              io: 'ΔW = B [4096 × r] · A [r × 4096]', coord: `L${l + 1} 承重墙外侧旁路`, fx: [FX.lora] });
+            L({ order: 3, pts: [[mx + 75, MY.ffn[l], 0], [cx - 38, MY.ffn[l], 0]], c: '#f97316' });
+          }
+          B({ id: 'mhrm', grp: gP, seq: 130, x: cx, y: MY.head, w: 76, h: 24, d: 58, c: '#eab308', state: 'arch', pri: 0.85, callout: 'right',
+            label: 'Scalar 打分头', role: '替换词表头，输出 1 分',
+            title: '📍【PPO 换头槽位】1 分标量打分屋顶（Scalar Head）',
+            desc: '训练奖励模型 RM 与价值模型 Critic 时，拆掉 15 万维词表头，换成 4096 → 1 的线性层，只输出一个标量分数。底下的 Transformer 躯干完全不变。',
+            io: '[n × 4096] → 1 个分数', coord: '现代单塔 屋顶替换件', fx: [FX.scalar] });
+          L({ order: 4, pts: [[mx + 78, MY.head, 0], [cx - 38, MY.head, 0]], c: '#eab308' });
+        } else {
+          T({ x: -650, y: OY.emb + 4, text: '❌ 位置只在 1 楼加一次', sub: '层越深位置感越弱', c: '#f87171', anchor: [-507, OY.emb, 0] });
+          T({ x: -650, y: OY.attn[1] - 10, text: '❌ Post-LN 堵住残差主干', sub: '深层难训、需长 warmup', c: '#f87171', anchor: [-507, OY.attn[0], 0] });
+          T({ x: -650, y: OY.mem + 16, text: '❌ 参数分裂在两座塔', sub: '跨塔桥只服务翻译式任务', c: '#f87171', anchor: [-507, OY.mem, 0] });
+          T({ x: -35, y: 312, text: '❌ 现代版已删除跨塔桥', sub: '题目 + 答案拼成一条序列', c: '#f87171', anchor: [-213, DY.cross[1], 0] });
+          T({ x: -25, y: 68, text: '✅ Pre-Norm 直通井', sub: '梯度 1:1 回传', c: '#34d399', anchor: [mx - 95, 90, 0] });
+          T({ x: 440, y: MY.attn[0], text: '✅ RoPE 每层注入相对位置', sub: '长文本外推更稳', c: '#34d399', anchor: [mx + 75, MY.attn[0], 0] });
+          T({ x: 440, y: MY.attn[1] - 6, text: '✅ GQA / MLA 压缩 K/V', sub: 'KV Cache 显存 ↓ 4~8 倍', c: '#34d399', anchor: [mx + 75, MY.attn[1], 0] });
+          T({ x: 440, y: MY.more + 6, text: '✅ SwiGLU / MoE 知识库', sub: '稀疏激活：容量↑ 计算不↑', c: '#34d399', anchor: [mx + 75, MY.ffn[1], 0] });
+          T({ x: 440, y: MY.head + 14, text: '✅ 一座塔吃下全部任务', sub: '万物皆“续写” + 前缀缓存', c: '#34d399', anchor: [mx + 78, MY.head, 0] });
+        }
+      }
+
+      else if (mode === 'pretrain') {
+        const mx = 0, g = '现代单塔（预训练中）';
+        extBox({ id: 'corpus', grp: '外部：输入', seq: 1, x: -260, y: 22, w: 112, h: 36, c: '#475569', callout: 'left',
+          label: '📚 预训练语料', role: '≈ 15T Token',
+          title: '【外部输入】预训练语料', desc: '网页、书籍、代码、论文经过清洗、去重、质量过滤与领域配比后，切成 4K ~ 8K 长度的序列，作为自回归学习的唯一“教材”。没有标注，文本本身就是答案：每个位置的“下一个词”就是标签。',
+          io: '原始文本 → Token 序列 [batch × 8192]', coord: '大楼左侧 原料入口',
+          fx: [F(R`x = (x_1, x_2, \ldots, x_T),\quad T \approx 4\mathrm{K} \sim 8\mathrm{K}`, '无人工标注，每个位置的下一个词就是监督信号')] });
+        modernTower({ x: mx, grp: g, state: 'train', callout: 'left', ov: {
+          emb: { label: '🔥 Embedding 入口', role: '万亿 Token 从这里进' },
+          attn: l => ({ label: `🔥 L${l + 1} 注意力`, role: '学会读上下文' }),
+          ffn: l => ({ c: '#d97706', label: `🌟 L${l + 1} SwiGLU / MoE`, role: '正在写入世界知识' }),
+          head: { label: '🔥 LM Head 屋顶', role: '每个位置猜下一个词' }
+        } });
+        extBox({ id: 'ploss', grp: '外部：训练目标', seq: 200, x: 240, y: MY.head, w: 120, h: 34, c: '#be123c', callout: 'right',
+          label: '🎯 Next-Token Loss', role: '交叉熵，全位置计分',
+          title: '【训练目标】Next-Token Prediction Loss', desc: '每个位置都预测下一个词，与真实词比较计算交叉熵，所有位置取平均后反向传播。没有任何位置被屏蔽——这是预训练与 SFT 的关键区别。',
+          steps: ['取每个位置的预测分布', '查真实下一个词的概率 $p$', '$-\\log p$ 全部位置平均', '反向传播 → 更新 100% 权重'], coord: '屋顶右侧 结算台', fx: [FX.ce] });
+        L({ order: 1, pts: [[-204, 22, -18], [-100, 16, -18]], c: '#a3e635', text: '① 语料 Token 进 1 楼' });
+        L({ order: 2, pts: [[-130, 34, -18], [-130, 252, -18]], c: '#38bdf8', text: '② 前向传播 ↑ 逐层加工' });
+        L({ order: 3, pts: [[78, MY.head, -12], [180, MY.head, -12]], c: '#f43f5e', text: '③ 屋顶预测 vs 真实词算 Loss' });
+        L({ order: 4, pts: [[240, MY.head - 18, 22], [240, MY.head - 44, 22], [118, MY.ffn[1], 22], [118, MY.emb, 22]], c: '#facc15', text: '④ 反向梯度 ↓ 刷新全楼' });
+      }
+
+      else if (mode === 'sft') {
+        const mx = 0, g = '现代单塔（SFT 微调中）';
+        extBox({ id: 'sftdata', grp: '外部：输入', seq: 1, x: -260, y: 22, w: 112, h: 36, c: '#475569', callout: 'left',
+          label: '💬 指令数据', role: '数万条对话模板',
+          title: '【外部输入】SFT 指令数据', desc: '人工或强模型撰写的高质量对话，套上 Chat 模板（<|user|> … <|assistant|> … <|eos|>）后拼成一条序列送入 1 楼。数据量远小于预训练，重在“格式与风格”。',
+          io: '对话 → [提问 Token | 回答 Token]', coord: '大楼左侧 原料入口',
+          fx: [F(R`s = [\,\text{Prompt: } x_1 \ldots x_m,\;\; \text{Answer: } y_1 \ldots y_k, \langle\mathrm{eos}\rangle\,]`, '对话模板拼成单条序列送入 1 楼')] });
+        modernTower({ x: mx, grp: g, state: 'train', callout: 'left', ov: {
+          emb: { skip: true },
+          attn: l => ({ label: `🔥 L${l + 1} 注意力`, role: '小学习率微调' }),
+          ffn: l => ({ label: `🔥 L${l + 1} SwiGLU / MoE`, role: '调说话方式，少增知识' }),
+          head: { label: '🔥 LM Head 屋顶', role: '只对回答算 Loss' }
+        } });
+        B({ id: 'sft-q', grp: g, seq: 10, x: -30, y: MY.emb, w: 90, h: 24, d: 76, c: '#64748b', state: 'train', callout: 'left', labelBias: 'left',
+          label: '提问 Token', role: 'Mask = −100 不计分',
+          title: '【1 楼左半】提问部分（灰色掩码）', desc: '提问 Token 照常经过嵌入和全楼计算（回答需要看到它），但标签被设为 −100，屋顶不对这些位置扣分——模型不需要学会“复述用户的问题”。',
+          io: 'labels = −100（忽略）', coord: '现代单塔 1 楼左半',
+          fx: [F(R`\mathrm{label}_t = -100 \quad (t \in \text{Prompt})`, '参与前向计算供回答参考，但在 Loss 中乘 0 忽略')] });
+        B({ id: 'sft-a', grp: g, seq: 11, x: 45, y: MY.emb, w: 60, h: 24, d: 76, c: '#ca8a04', state: 'train', callout: 'right', labelBias: 'right',
+          label: '回答 Token', role: '计入 Loss',
+          title: '【1 楼右半】回答部分（金色计分）', desc: 'Assistant 回答（含结束符 <eos>）的每个 Token 都要被预测正确。学会在合适的位置输出 <eos>，就是模型“知道何时停下”的来源。',
+          io: 'labels = 回答 Token', coord: '现代单塔 1 楼右半',
+          fx: [F(R`\mathrm{label}_t = y_t \quad (t \in \mathcal{A})`, R`仅回答与 $\langle\mathrm{eos}\rangle$ 位置计入交叉熵 Loss`)] });
+        extBox({ id: 'sloss', grp: '外部：训练目标', seq: 200, x: 240, y: MY.head, w: 120, h: 34, c: '#be123c', callout: 'right',
+          label: '🎯 Masked Loss', role: '只算回答部分',
+          title: '【训练目标】带掩码的交叉熵', desc: '与预训练公式完全相同，只是把提问位置的损失乘以 0（labels = −100）。大楼零件零新增，变化只在“哪些位置被计分”。', coord: '屋顶右侧 结算台',
+          fx: [F(R`\mathcal{L}_{\text{SFT}} = -\frac{1}{|\mathcal{A}|}\sum_{t \in \mathcal{A}}\log P_{\theta}(y_t \mid x, y_{<t})`, '𝒜 = 回答 Token 的位置集合')] });
+        L({ order: 1, pts: [[-204, 22, -18], [-100, 16, -18]], c: '#a3e635', text: '① 对话模板进 1 楼' });
+        L({ order: 2, pts: [[-130, 34, -18], [-130, 252, -18]], c: '#38bdf8', text: '② 前向传播 ↑（提问仅作上下文）' });
+        L({ order: 3, pts: [[78, MY.head, -12], [180, MY.head, -12]], c: '#f43f5e', text: '③ 屋顶仅对回答位置算 Loss' });
+        L({ order: 4, pts: [[240, MY.head - 18, 22], [240, MY.head - 44, 22], [118, MY.ffn[1], 22], [118, MY.emb, 22]], c: '#facc15', text: '④ 反向梯度 ↓ 温和微调' });
+      }
+
+      else if (mode === 'lora') {
+        const mx = -70, g = '现代单塔（全楼冰封）', gl = 'LoRA 旁路（唯一训练部分）';
+        modernTower({ x: mx, grp: g, state: 'frozen', callout: 'left', ov: {
+          attn: l => ({ label: `❄️ L${l + 1} 注意力（冻结）`, role: 'W 一个数都不改' }),
+          ffn: l => ({ label: `❄️ L${l + 1} SwiGLU / MoE（冻结）`, role: '知识库原样保留' }),
+          head: { label: '❄️ LM Head（冻结）', role: 'Loss 照常计算' }
+        } });
+        const re = mx + 75;
+        for (let l = 0; l < 2; l++) {
+          const y = MY.attn[l];
+          B({ id: `la-${l}`, grp: gl, seq: 21 + l * 20, x: re + 60, y, w: 54, h: 20, d: 38, c: '#f97316', state: 'train', pri: 0.9, callout: 'right',
+            label: `🔥 L${l + 1} LoRA A ↓`, role: '降维 4096 → 8',
+            title: `LoRA 窄漏斗 A · L${l + 1}`, desc: '随机高斯初始化。把 4096 维输入压进 r = 8 维的低秩瓶颈——假设“微调所需的改动”本身就是低秩的。',
+            io: 'x [4096] → [8]', coord: `L${l + 1} 外墙旁路入口`, fx: [F(R`A \in \mathbb{R}^{r \times d},\quad A \sim \mathcal{N}(0, \sigma^2)`, '随机初始化，保证有梯度')] });
+          B({ id: `lb-${l}`, grp: gl, seq: 22 + l * 20, x: re + 178, y, w: 54, h: 20, d: 38, c: '#ea580c', state: 'train', pri: 0.9, callout: 'right',
+            label: `🔥 L${l + 1} LoRA B ↑`, role: '升维 8 → 4096，0 初始化',
+            title: `LoRA 还原漏斗 B · L${l + 1}`, desc: '全 0 初始化：训练开始时 BA = 0，旁路输出为零，不会破坏原模型；训完直接加回主墙，推理零延迟。',
+            io: '[8] → [4096]', coord: `L${l + 1} 外墙旁路出口`, fx: [F(R`B \in \mathbb{R}^{d \times r},\quad B_0 = 0`, R`起步时旁路输出恰好为 $0$`), FX.lora] });
+          L({ order: 1, pts: [[re, y + 4, -12], [re + 33, y + 4, -12]], c: '#f97316', text: l === 0 ? '① 输入分流进 A' : '' });
+          L({ order: 2, pts: [[re + 87, y, -12], [re + 151, y, -12]], c: '#f97316', text: l === 0 ? '② r = 8 低秩瓶颈' : '' });
+          L({ order: 3, pts: [[re + 178, y - 10, 18], [re + 178, y - 24, 18], [re + 8, y - 24, 18], [re, y - 10, 18]], c: '#fb923c', text: l === 0 ? '③ ⊕ 加回主干' : '' });
+        }
+        B({ id: 'la-more', grp: gl, seq: 71, x: re + 119, y: MY.more, w: 172, h: 18, d: 36, c: '#94a3b8', ghost: true, state: 'ghost', pri: 0.5, callout: 'right',
+          label: '⋮ 每层一对 A / B', role: '也可挂到 FFN',
+          title: '【省略】其余各层的 LoRA 旁路', desc: '每一层被选中的线性层（常见 q_proj / v_proj，或全部 Linear）都会挂一对 A / B。r 越大能力越强、显存越多。', coord: '各层外墙',
+          fx: [F(R`W^{(l)}_{\text{eff}} = W^{(l)}_0 + \frac{\alpha}{r} B^{(l)} A^{(l)}`, '每一层被选中的线性层各自挂载独立旁路')] });
+        T({ x: mx - 35, y: MY.top + 14, text: '🧊 QLoRA：主楼以 4-bit NF4 冰封存储', sub: '单卡即可微调 32B / 70B', c: '#7dd3fc', anchor: [mx - 75, MY.ffn[1], 0] });
+        T({ x: re + 119, y: MY.top - 26, text: '训练后合并：W′ = W₀ + (α / r)·BA', sub: '可训练参数仅 0.1% ~ 1% · 推理零额外延迟', c: '#f97316', anchor: [re + 178, MY.attn[1] + 10, 0] });
+      }
+
+      else if (mode === 'ppo') {
+        const specs = [
+          { x: -360, name: '1 号 Actor 策略楼', sub: '【训练更新】考场答题的学生', body: '#0d9488', roof: '#e11d48', st: 'train', rl: 'LM 词表屋顶', rr: '逐词生成回答',
+            desc: '主角大模型（由 SFT 模型初始化）：每步吐字生成回答，接收 PPO-Clip 梯度更新。Clip 把新旧策略概率比限制在 [0.8, 1.2]，防止一步走太远。',
+            fx: [F(R`\mathcal{L}^{\text{CLIP}} = \mathbb{E}_t\left[\min\left(\rho_t \hat{A}_t,\; \mathrm{clip}(\rho_t, 1-\epsilon, 1+\epsilon)\hat{A}_t\right)\right]`, R`$\epsilon$ 通常取 $0.2$`)] },
+          { x: -120, name: '2 号 Reference 参考楼', sub: '【全身冰封】栓 KL 防作弊绳', body: '#38bdf8', roof: '#64748b', st: 'frozen', rl: 'LM 屋顶（冰封）', rr: '提供参考概率',
+            desc: 'SFT 原模型的冻结备份：对 Actor 的回答算参考对数概率，与 Actor 的概率做 KL 散度惩罚，防止学生为了刷分胡言乱语、偏离正常语言分布。',
+            fx: [F(R`r_t^{\text{KL}} = -\beta \log\frac{\pi_{\theta}(a_t \mid s_t)}{\pi_{\text{ref}}(a_t \mid s_t)}`, '每个词的 KL 惩罚，加到奖励里')] },
+          { x: 120, name: '3 号 Reward 考官楼', sub: '【全身冰封】屋顶换成总分头', body: '#64748b', roof: '#eab308', st: 'frozen', rl: '★ 总分屋顶', rr: '整段回答 → 1 个分',
+            desc: '底座同为现代 Transformer（用人类偏好对训练过），但拆掉词表头，换成只输出 1 个期末总分的金色标量屋顶。PPO 期间冻结。',
+            fx: [FX.scalar, F(R`\mathcal{L}_{\text{RM}} = -\log\sigma\left(r_{\phi}(x, y_w) - r_{\phi}(x, y_l)\right)`, 'RM 事先用偏好对训练：好回答分数要更高')] },
+          { x: 360, name: '4 号 Critic 教练楼', sub: '【训练更新】屋顶换成预估头', body: '#7c3aed', roof: '#a855f7', st: 'train', rl: '★ 价值屋顶', rr: '每个词 → 预估 V(s)',
+            desc: '同样换装标量屋顶，每写 1 个词就预估“照这样写下去期望能拿多少分”，用 GAE 帮 Actor 算出每个词的净功劳（优势）。与 Actor 一起训练。',
+            fx: [F(R`\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)`, 'TD 误差'), F(R`\hat{A}_t = \sum_{l=0}^{\infty}(\gamma\lambda)^l\,\delta_{t+l}`, 'GAE 优势：每个词的净功劳')] }
+        ];
+        specs.forEach((s, i) => {
+          const g = s.name, fz = s.st === 'frozen', a = fz ? 0.5 : 0.9, ic = fz ? '❄️ ' : '🔥 ';
+          B({ id: `pp-plate-${i}`, x: s.x, y: -4, w: 170, h: 6, d: 96, c: s.roof, alpha: 0.18 });
+          B({ id: `pe-${i}`, grp: g, seq: 10, x: s.x, y: 16, w: 130, h: 22, d: 66, c: '#475569', alpha: a, state: s.st, callout: 'inside',
+            label: ic + '1 楼 Embedding', role: i === 0 ? '读入 Prompt' : '读入 Prompt + 回答',
+            title: s.name + ' · 1 楼', desc: s.desc, coord: `PPO ${i + 1} 号楼 1 楼`, fx: s.fx });
+          B({ id: `pa-${i}`, grp: g, seq: 20, x: s.x, y: 62, w: 130, h: 44, d: 66, c: s.body, alpha: a, state: s.st, callout: 'inside',
+            label: ic + 'L1 ~ LN 注意力', role: fz ? '冻结，只做前向' : '接收梯度更新',
+            title: s.name + ' · Transformer 躯干（注意力）', desc: s.desc, coord: `PPO ${i + 1} 号楼中层`, fx: s.fx });
+          B({ id: `pf-${i}`, grp: g, seq: 30, x: s.x, y: 120, w: 130, h: 44, d: 66, c: s.body, alpha: a, state: s.st, callout: 'inside',
+            label: ic + 'L1 ~ LN 前馈', role: '同款现代单塔躯干',
+            title: s.name + ' · Transformer 躯干（前馈）', desc: s.desc, coord: `PPO ${i + 1} 号楼上层`, fx: s.fx });
+          B({ id: `pr-${i}`, grp: g, seq: 40, x: s.x, y: 174, w: 136, h: 26, d: 70, c: s.roof, alpha: fz && i === 1 ? 0.6 : 0.95, state: s.st, callout: 'inside',
+            label: s.rl, role: s.rr,
+            title: s.name + ' · 屋顶', desc: s.desc, io: i >= 2 ? '[n × 4096] → 标量分数' : '[n × 4096] → [n × 词表]',
+            coord: i >= 2 ? '★ 已拆换为 Scalar Head' : '原装 LM Head', fx: s.fx });
+          T({ x: s.x, y: 226, text: s.name, sub: s.sub, c: s.roof });
+        });
+        L({ order: 1, pts: [[-360, 187, -22], [-360, 258, -22], [120, 258, -22], [120, 187, -22]], c: '#eab308', text: '① 学生回答 → 考官打总分 r' });
+        L({ order: 2, pts: [[-185, 120, -12], [-295, 120, -12]], c: '#38bdf8', text: '② Ref 对比 → KL 牵狗绳' });
+        L({ order: 3, pts: [[188, 174, 0], [292, 174, 0]], c: '#facc15', text: '③ 总分 r 送入 Critic' });
+        L({ order: 4, pts: [[360, 187, 24], [360, 284, 24], [-360, 284, 24], [-360, 189, 24]], c: '#a855f7', text: '④ 价值 V(s) → 优势 A(t) 回传更新' });
+      }
+
+      else if (mode === 'dpo_grpo') {
+        const mx = -220, g = '现代单塔（原装主楼）', gx = 'GRPO / DPO 结算 & 外部沙箱';
+        modernTower({ x: mx, grp: g, state: 'train', callout: 'left', ov: {
+          emb: { label: '🔥 1 楼：任务 + Observation', role: '工具返回 Token 不计梯度' },
+          head: { label: '🔥 LM Head 屋顶', role: '算 log π(回答)' }
+        } });
+        const ox = [-35, 25, 85, 145];
+        for (let i = 0; i < 8; i++) {
+          const ok = [0, 2, 3, 6].includes(i);
+          B({ id: `go-${i}`, grp: gx, seq: 10 + i, x: ox[i % 4], y: i < 4 ? 304 : 252, w: 34, h: 18, d: 26, c: ok ? '#16a34a' : '#dc2626', state: 'data', pri: 0.4, callout: i < 4 ? 'top-chip' : 'bot-chip',
+            label: `o${i + 1} ${ok ? '✓' : '✗'}`, role: ok ? 'r = 1' : 'r = 0',
+            title: `GRPO 组采样回答 o${i + 1}`, desc: 'GRPO 对同一道题采样 G = 8 份回答，每份都交给 Agent Harness 沙箱执行工具 / 跑单测，得到可验证的 0 / 1 奖励。', coord: '组采样区',
+            fx: [F(R`\{o_1, o_2, \ldots, o_G\} \sim \pi_{\theta_{\text{old}}}(\cdot \mid q)`, '同一题采样 G 份')] });
+        }
+        B({ id: 'g-sandbox', grp: gx, seq: 30, x: 315, y: 156, w: 150, h: 130, d: 96, c: '#0f766e', alpha: 0.5, state: 'data', pri: 1.2, callout: 'right',
+          label: '🛠️ Agent Harness 沙箱', role: '跑工具 / 单测 → 0/1 分',
+          title: '【外部世界】Agent Harness 隔离沙箱环境', desc: '并发承接模型发出的 G = 8 组工具调用：执行代码、搜索、读写文件……返回 Observation（回到 1 楼作为上下文，但屏蔽梯度），并给出可验证的单测奖励（结果对 / 错，难以被“刷分”）。',
+          steps: ['接收工具调用', '隔离执行', '返回 Observation', '单测判分 $r \\in \\{0, 1\\}$'], coord: '模型大楼右侧外部世界',
+          fx: [F(R`r_i = \mathbb{1}[\,\text{单测全部通过}\,] \in \{0, 1\}`, '可验证奖励（RLVR）')] });
+        B({ id: 'g-adv', grp: gx, seq: 40, x: 55, y: 166, w: 140, h: 26, d: 50, c: '#a855f7', state: 'none', pri: 1.1, callout: 'right',
+          label: '📊 GRPO 组内优势', role: '比组均分，省掉 Critic',
+          title: '【GRPO 核心】组内相对优势', desc: '不再训练 Critic 预估分数，而是用同一题 8 份回答的平均分当基线：高于均分的回答被加强，低于均分的被抑制。省掉一整栋 Critic 楼的显存。',
+          steps: ['8 份回答各得 $r_i$', '算组均值与标准差', '标准化得到 $\\hat{A}_i$', '按优势加权更新（+ KL 约束）'], coord: '屋顶右侧 结算台',
+          fx: [F(R`\hat{A}_i = \frac{r_i - \mathrm{mean}(r_1, \ldots, r_G)}{\mathrm{std}(r_1, \ldots, r_G)}`, '高于均分 → 加强；低于均分 → 抑制')] });
+        B({ id: 'g-dpo', grp: gx, seq: 50, x: 55, y: 92, w: 140, h: 26, d: 50, c: '#db2777', state: 'none', pri: 1.1, callout: 'right',
+          label: '⚖️ DPO 偏好对比', role: '好↑ 坏↓，省掉 RM',
+          title: '【DPO 核心】直接偏好优化', desc: R`给定同一问题的好回答 $y_w$ 与坏回答 $y_l$，直接拉大两者相对参考模型的对数概率差。数学上等价于隐式奖励模型，因此不需要单独训练 RM，也不需要在线采样。`,
+          steps: [R`屋顶取 $\log\pi(y_w)$、$\log\pi(y_l)$`, '减去 Ref 的对应值', R`乘 $\beta$ 后过 sigmoid`, '取负对数反向传播'], coord: '屋顶右侧 结算台',
+          fx: [F(R`\mathcal{L}_{\text{DPO}} = -\log\sigma\left(\beta\log\frac{\pi_{\theta}(y_w \mid x)}{\pi_{\text{ref}}(y_w \mid x)} - \beta\log\frac{\pi_{\theta}(y_l \mid x)}{\pi_{\text{ref}}(y_l \mid x)}\right)`, '不需要奖励模型，也不需要在线采样')] });
+        L({ order: 1, pts: [[mx + 78, MY.head + 6, -16], [-110, 296, -16], [-56, 296, -16]], c: '#38bdf8', text: '① 同题采样 G = 8' });
+        L({ order: 2, pts: [[166, 282, -16], [235, 282, -16], [250, 224, -16]], c: '#10b981', text: '② 工具调用 / 跑单测' });
+        L({ order: 3, pts: [[240, 166, 0], [128, 166, 0]], c: '#facc15', text: '③ 奖励 r ∈ {0,1}' });
+        L({ order: 4, pts: [[-16, 166, 18], [-98, 228, 18], [mx + 78, MY.head - 6, 18]], c: '#a855f7', text: '④ 优势加权更新' });
+        L({ order: 5, pts: [[275, 88, 20], [235, 16, 20], [mx + 78, MY.emb, 20]], c: '#f59e0b', text: '⑤ Observation 回填 1 楼（Mask）' });
+        T({ x: mx, y: 352, text: 'Ref 参考模型：冰封，只提供参考概率', sub: 'DPO / GRPO 都靠它做 KL 约束（图中省略）', c: '#7dd3fc' });
+      }
+
+      else if (mode === 'infer') {
+        const mx = -20, g = '现代单塔（推理 · 权重焊死）';
+        extBox({ id: 'prompt', grp: '外部：输入', seq: 1, x: -270, y: 22, w: 112, h: 36, c: '#475569', callout: 'left',
+          label: '📝 Prompt 输入', role: 'Prefill 并行填满 KV',
+          title: '【外部输入】用户 Prompt', desc: 'Prefill 阶段把整段 Prompt 一次性并行刷过全楼，同时把每层的 K / V 写满抽屉。这一步是“算力瓶颈”，决定首 Token 延迟（TTFT）。', coord: '大楼左侧 入口',
+          fx: [F(R`\text{Prefill: } [x_1, \ldots, x_m] \Rightarrow \text{一次性写入 } L \text{ 层 } K, V`, '并行矩阵乘，算力受限，决定首字延迟 TTFT')] });
+        modernTower({ x: mx, grp: g, state: 'infer', callout: 'left', ov: {
+          emb: { label: '⚡ Embedding 入口', role: 'Prefill 整段 / Decode 1 个' },
+          attn: l => ({ label: `⚡ L${l + 1} 注意力`, role: '读写 KV 抽屉' }),
+          ffn: l => ({ label: `⚡ L${l + 1} SwiGLU / MoE`, role: '只读查询知识' }),
+          head: { label: '⚡ LM Head 屋顶', role: '输出 logits' }
+        } });
+        const kx = mx + 75 + 72;
+        for (let l = 0; l < 2; l++) {
+          const y = MY.attn[l];
+          B({ id: `kv-${l}`, grp: g, seq: 21 + l * 20, x: kx, y, w: 84, h: 26, d: 56, c: '#06b6d4', state: 'infer', pri: 0.95, callout: 'right',
+            label: `🗄️ KV Cache · L${l + 1}`, role: '存历史 K / V，不存 Q',
+            title: `KV Cache 显存抽屉柜 · L${l + 1}`,
+            desc: '缓存本层所有历史 Token 的 K 和 V。新 Token 的 Q 与抽屉里全部 K 做点积、再加权读取 V；新 K / V 追加写入。历史 Q 用完即扔，因为以后再也用不到。多轮对话 / Agent 的 Prefix Cache 跨请求复用的就是这些抽屉。',
+            steps: ['Prefill：并行写满抽屉', 'Decode：新 Token 算 Q / K / V', '新 K / V 追加入柜', 'Q 与全部历史 K 点积 → 加权读 V'],
+            io: '每层随序列长度线性增长', coord: `L${l + 1} Attention 右侧仓`,
+            fx: [F(R`o_t = \mathrm{softmax}\left(\frac{q_t\,[k_1, \ldots, k_t]^{\top}}{\sqrt{d_k}}\right)[v_1, \ldots, v_t]`, R`只有 $q_t$ 是新算的，$k$、$v$ 历史部分从抽屉读`), FX.kv] });
+          L({ order: 2, pts: [[mx + 75, y + 6, -12], [kx - 42, y + 6, -12]], c: '#22d3ee', text: l === 0 ? '② 写入新 K/V' : '' });
+          L({ order: 3, pts: [[kx - 42, y - 6, 12], [mx + 75, y - 6, 12]], c: '#a5f3fc', text: l === 0 ? '③ 读取历史 K/V' : '' });
+        }
+        B({ id: 'kv-more', grp: g, seq: 71, x: kx, y: MY.more, w: 82, h: 18, d: 52, c: '#94a3b8', ghost: true, state: 'ghost', pri: 0.5, callout: 'right',
+          label: '⋮ 每层一个抽屉', role: '32 层 = 32 组 KV',
+          title: '【省略】其余各层的 KV Cache', desc: '每一层注意力都有自己独立的 KV 抽屉，显存占用随层数和序列长度线性增长——长上下文推理的主要显存消耗就在这里。', coord: '各层右侧', fx: [FX.kv] });
+        B({ id: 'sampler', grp: g, seq: 92, x: mx, y: 308, w: 130, h: 20, d: 60, c: '#be123c', state: 'infer', pri: 0.9, callout: 'right',
+          label: '🎲 Sampler 采样器', role: '温度 / Top-p / JSON 掩码',
+          title: '【屋顶之上】采样与约束解码', desc: '对 logits 做温度缩放、Top-k / Top-p 截断后随机抽取 1 个 Token；结构化输出时用 JSON 语法状态机把非法 Token 的概率置 0，保证输出一定合法。',
+          steps: ['logits ÷ 温度 $\\tau$', 'Top-p 截断', '（可选）JSON 掩码', '抽样得到新 Token'], coord: '现代单塔 屋顶之上',
+          fx: [F(R`p_i = \frac{\exp(z_i / \tau)}{\sum_{j}\exp(z_j / \tau)}`, R`温度 $\tau$ 越低越确定，越高越发散`)] });
+        L({ order: 1, pts: [[-214, 22, -18], [-120, 16, -18]], c: '#a3e635', text: '① Prefill 并行输入' });
+        L({ order: 4, pts: [[mx + 65, 308, 18], [275, 308, 18], [275, MY.emb, 18], [mx + 75, MY.emb, 18]], c: '#facc15', text: '④ 新 Token 回填 1 楼（自回归）' });
+        T({ x: mx + 70, y: MY.top + 52, text: 'Prefill（首 Token）= 算力瓶颈 · Decode（后续 Token）= 显存带宽瓶颈', sub: '每生成 1 个词，全楼权重都要从显存搬运一遍', c: '#22d3ee' });
+      }
+
+      return SC;
+    }
+
+    /* =====================================================================
+     * 3. 状态 & 相机
+     * ===================================================================== */
+    const canvas = document.getElementById('canvas3d');
+    const ctx = canvas.getContext('2d');
+    const stageEl = document.getElementById('stage');
+    const toolbarEl = document.getElementById('toolbar');
+    const leftEl = document.getElementById('left');
+    const tipEl = document.getElementById('tip');
+
+    let currentMode = 'all';
+    let explode = 1.3, labelMode = 'full', autoRotate = false, flowSeq = true, bottomExpanded = false;
+    let selectedId = null, hoverId = null, hoverFromList = false, focusSel = false;
+    let tick = 0, lastT = performance.now();
+    let scene = null, items = [], itemById = {};
+    let drawn = [], labelHits = [];
+    const cam = { yaw: VIEWS.iso.yaw, pitch: VIEWS.iso.pitch, zoom: 1, tx: 0, ty: 120, tz: 0, panX: 0, panY: 0 };
+    const camT = { yaw: VIEWS.iso.yaw, pitch: VIEWS.iso.pitch, zoom: 1, panX: 0, panY: 0 };
+    const D = 2400;
+    let stage = { x: 0, y: 0, w: innerWidth, h: innerHeight, cx: innerWidth / 2, cy: innerHeight / 2 };
+    let fit = 1;
+
+    function rot(X, Y, Z, yaw, pitch) {
+      const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const x1 = X * cy - Z * sy, z1 = X * sy + Z * cy;
+      return [x1, Y * cp + z1 * sp, -Y * sp + z1 * cp];
+    }
+    function project(x, y, z) {
+      const r = rot(x - cam.tx, y - cam.ty, z - cam.tz, cam.yaw, cam.pitch);
+      const s = fit * cam.zoom * D / (D + r[2]);
+      return { x: stage.cx + cam.panX + r[0] * s, y: stage.cy + cam.panY - r[1] * s, z: r[2], s };
+    }
+
+    function rebuild() {
+      const sc = buildScene(currentMode);
+      sc.boxes.forEach(b => { b.y *= explode; if (b.stretch) b.h *= explode; });
+      sc.links.forEach(lk => lk.pts.forEach(p => { p[1] *= explode; }));
+      sc.tags.forEach(t => { t.y *= explode; if (t.anchor) t.anchor[1] *= explode; });
+
+      const mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+      const ext = (x, y, z) => { mn[0] = Math.min(mn[0], x); mn[1] = Math.min(mn[1], y); mn[2] = Math.min(mn[2], z); mx[0] = Math.max(mx[0], x); mx[1] = Math.max(mx[1], y); mx[2] = Math.max(mx[2], z); };
+      sc.boxes.forEach(b => { ext(b.x - b.w / 2, b.y - b.h / 2, b.z - b.d / 2); ext(b.x + b.w / 2, b.y + b.h / 2, b.z + b.d / 2); });
+      sc.links.forEach(lk => lk.pts.forEach(p => { ext(p[0] - 24, p[1] - 10, p[2]); ext(p[0] + 24, p[1] + 22, p[2]); }));
+      sc.tags.forEach(t => { ext(t.x - 75, t.y - 14, t.z || 0); ext(t.x + 75, t.y + 14, t.z || 0); });
+      sc.bounds = { mn, mx, c: [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2] };
+      sc.hasOuterLeft = sc.boxes.some(b => b.title && b.callout === 'left');
+      sc.hasOuterRight = sc.boxes.some(b => b.title && b.callout === 'right');
+
+      const grpOrder = {};
+      sc.boxes.forEach(b => { if (b.grp && !(b.grp in grpOrder)) grpOrder[b.grp] = Object.keys(grpOrder).length; });
+      items = sc.boxes.filter(b => b.title).sort((a, b) => (grpOrder[a.grp] - grpOrder[b.grp]) || (a.seq - b.seq));
+      items.forEach((b, i) => { b.num = i + 1; });
+      itemById = {}; items.forEach(b => { itemById[b.id] = b; });
+      scene = sc;
+    }
+
+    /* 让整幅图按舞台可用区域自动铺满（扣除工具栏、图例与外置标注列留白） */
+    function computeFit() {
+      const zen = document.body.classList.contains('zen');
+      if (zen) {
+        stage = { x: 20, y: 20, w: Math.max(200, innerWidth - 40), h: Math.max(160, innerHeight - 40), cx: innerWidth / 2, cy: innerHeight / 2 };
+      } else {
+        const r = stageEl.getBoundingClientRect();
+        const tb = toolbarEl.getBoundingClientRect();
+        const top = toolbarEl.classList.contains('collapsed') ? 8 : Math.max(0, tb.bottom - r.top) + 12;
+        const left = leftEl.classList.contains('collapsed') ? 0 : leftEl.getBoundingClientRect().width + 10;
+        const x = r.left + left, y = r.top + top, w = Math.max(200, r.width - left), h = Math.max(160, r.height - top - 12);
+        stage = { x, y, w, h, cx: x + w / 2, cy: y + h / 2 };
+      }
+      if (!scene) return;
+      const mL = (labelMode === 'off' || !scene.hasOuterLeft) ? 24 : (labelMode === 'name' ? 145 : 190);
+      const mR = (labelMode === 'off' || !scene.hasOuterRight) ? 24 : (labelMode === 'name' ? 145 : 190);
+      const availW = Math.max(200, stage.w - mL - mR);
+      stage.cx = stage.x + mL + availW / 2;
+
+      const v = VIEWS.iso, { mn, mx, c } = scene.bounds;
+      let ex = 0, ey = 0;
+      for (const X of [mn[0], mx[0]]) for (const Y of [mn[1], mx[1]]) for (const Z of [mn[2], mx[2]]) {
+        const p = rot(X - c[0], Y - c[1], Z - c[2], v.yaw, v.pitch);
+        ex = Math.max(ex, Math.abs(p[0])); ey = Math.max(ey, Math.abs(p[1]));
+      }
+      fit = Math.min(availW / (2 * ex * 1.06 + 16), stage.h / (2 * ey * 1.14 + 24));
+    }
+
+    /* =====================================================================
+     * 4. UI：标签页、清单、详情、讲解
+     * ===================================================================== */
+    const $ = id => document.getElementById(id);
+    const tabsEl = $('tabs');
+    function renderTabs() {
+      tabsEl.innerHTML = '';
+      MODES.forEach((m, i) => {
+        const b = document.createElement('button');
+        b.className = 'tab-btn' + (m.id === currentMode ? ' active' : '');
+        b.innerHTML = `<kbd>${i}</kbd>${m.label}`;
+        b.onclick = () => setMode(m.id);
+        tabsEl.appendChild(b);
+      });
+      const m = MODES.find(x => x.id === currentMode);
+      document.querySelectorAll('.legend-item').forEach(el => el.classList.toggle('active', el.dataset.key === m.legend));
+    }
+
+    const listEl = $('r-list');
+    const plainName = b => b.label.replace(/^(🔥|❄️|⚡|🌟)\s*/u, '');
+    function renderList() {
+      listEl.innerHTML = '';
+      let g = null;
+      items.forEach(b => {
+        if (b.grp !== g) {
+          g = b.grp;
+          const h = document.createElement('div'); h.className = 'r-grp'; h.textContent = g || '其它'; listEl.appendChild(h);
+        }
+        const st = ST[b.state] || ST.arch;
+        const el = document.createElement('div');
+        el.className = 'r-item' + (b.ghost ? ' ghost' : '');
+        el.dataset.id = b.id;
+        el.title = st.t;
+        el.innerHTML = `<span class="num" style="background:${b.ghost ? '#94a3b8' : b.c}">${b.num}</span>` +
+          `<div><div class="nm">${escH(plainName(b))}</div><div class="rl">${escH(b.role || '')}</div></div>` +
+          `<span class="st">${st.i}</span>`;
+        el.onmouseenter = () => { hoverId = b.id; hoverFromList = true; };
+        el.onmouseleave = () => { if (hoverFromList) { hoverId = null; hoverFromList = false; } };
+        el.onclick = () => { stopTour(); select(b.id, true); };
+        listEl.appendChild(el);
+      });
+      $('r-count').textContent = `共 ${items.length} 个部件 · 编号 = 3D 徽章编号 · 🔥训练 ❄️冻结 ⚡推理`;
+    }
+    function syncList() {
+      listEl.querySelectorAll('.r-item').forEach(el => {
+        el.classList.toggle('sel', el.dataset.id === selectedId);
+        el.classList.toggle('hover', el.dataset.id === hoverId && el.dataset.id !== selectedId);
+      });
+    }
+
+    function renderFx(list, head) {
+      const box = $('d-fx');
+      if (!list || !list.length) { box.innerHTML = ''; return; }
+      box.innerHTML = `<h4>📐 ${head}</h4>` + list.map(f => `<div class="fx-row">${tex(f.t)}${f.n ? `<span class="fx-n">${rich(f.n)}</span>` : ''}</div>`).join('');
+    }
+
+    function renderDetail() {
+      const b = selectedId && itemById[selectedId];
+      const badge = $('d-badge'), stEl = $('d-state'), grid = $('d-grid');
+      if (!b) {
+        const m = MODES.find(x => x.id === currentMode);
+        badge.style.display = 'none'; stEl.style.display = 'none';
+        $('d-title').textContent = m.title;
+        $('d-role').textContent = '';
+        $('d-desc').innerHTML = rich(m.desc);
+        $('d-coord').textContent = m.coord;
+        grid.innerHTML = `<div class="d-block"><h4>怎么看清每一层？</h4><div class="steps">` +
+          ['悬停任意楼层看一句话作用', '单击锁定 → 展开内部步骤与公式', '▶ 逐层讲解：自下而上走一遍', '右侧清单编号 = 3D 徽章编号'].map((s, i) => `<span class="step"><b>${i + 1}</b>${s}</span>`).join('') + `</div></div>`;
+        renderFx(m.fx, '本视图核心公式');
+      } else {
+        const st = ST[b.state] || ST.arch;
+        badge.style.display = ''; badge.textContent = b.num; badge.style.background = b.ghost ? '#94a3b8' : b.c;
+        stEl.style.display = ''; stEl.textContent = st.t; stEl.style.color = st.c; stEl.style.borderColor = st.c + '88';
+        $('d-title').textContent = b.title;
+        $('d-role').textContent = b.role ? '作用：' + b.role : '';
+        $('d-desc').innerHTML = rich(b.desc || '');
+        $('d-coord').textContent = '📍 ' + (b.coord || '');
+        let html = '';
+        if (b.steps && b.steps.length) {
+          html += `<div class="d-block"><h4>内部步骤（数据从左到右流过）</h4><div class="steps">` +
+            b.steps.map((s, i) => `<span class="step"><b>${'①②③④⑤⑥⑦⑧'[i] || i + 1}</b>${rich(s)}</span>`).join('<span class="arrow">→</span>') + `</div></div>`;
+        }
+        if (b.io) html += `<div class="d-block"><h4>输入 → 输出（张量形状）</h4><span class="io">${rich(b.io)}</span></div>`;
+        grid.innerHTML = html;
+        renderFx(b.fx, '核心公式');
+      }
+      const idx = b ? items.indexOf(b) : -1;
+      $('t-prog').textContent = b ? `第 ${idx + 1} / ${items.length} 个部件 · ${b.grp || ''}` : `共 ${items.length} 个部件，按 → 从 1 楼开始`;
+      $('t-bar').style.width = b ? `${((idx + 1) / items.length) * 100}%` : '0';
+    }
+
+    function setBottomExpanded(v) {
+      bottomExpanded = !!v;
+      $('bottom').classList.toggle('compact', !bottomExpanded);
+      $('btn-bottom').classList.toggle('on', bottomExpanded);
+      $('btn-bot-toggle').textContent = bottomExpanded ? '▾ 收起' : '📐 展开公式与详情 ▴';
+      computeFit();
+      requestAnimationFrame(computeFit);
+    }
+
+    function setZen(v) {
+      const on = !!v;
+      document.body.classList.toggle('zen', on);
+      $('btn-zen').classList.toggle('on', on);
+      computeFit();
+      requestAnimationFrame(computeFit);
+    }
+
+    function select(id, focus) {
+      selectedId = id && itemById[id] ? id : null;
+      focusSel = !!(selectedId && focus);
+      if (focusSel && camT.zoom < 1.2) camT.zoom = 1.2;
+      renderDetail(); syncList();
+      if (selectedId) setBottomExpanded(true);
+      else requestAnimationFrame(computeFit);
+      if (selectedId) {
+        const el = listEl.querySelector(`[data-id="${selectedId}"]`);
+        if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    }
+    function clearSelection() {
+      if (focusSel) camT.zoom = 1;
+      selectedId = null; focusSel = false; renderDetail(); syncList();
+      setBottomExpanded(false);
+    }
+
+    let tourTimer = null;
+    function step(dir) {
+      if (!items.length) return;
+      let i = selectedId ? items.findIndex(b => b.id === selectedId) : -1;
+      i = i < 0 ? (dir > 0 ? 0 : items.length - 1) : (i + dir + items.length) % items.length;
+      select(items[i].id, true);
+    }
+    function startTour() {
+      stopTour();
+      if (!selectedId) step(1);
+      $('t-play').classList.add('on'); $('t-play').textContent = '⏸ 暂停讲解';
+      tourTimer = setInterval(() => {
+        const i = items.findIndex(b => b.id === selectedId);
+        if (i >= items.length - 1) { stopTour(); return; }
+        step(1);
+      }, 4500);
+    }
+    function stopTour() {
+      if (tourTimer) clearInterval(tourTimer);
+      tourTimer = null;
+      $('t-play').classList.remove('on'); $('t-play').textContent = '▶ 逐层讲解';
+    }
+    $('t-prev').onclick = () => { stopTour(); step(-1); };
+    $('t-next').onclick = () => { stopTour(); step(1); };
+    $('t-play').onclick = () => (tourTimer ? stopTour() : startTour());
+
+    function applyView(name) {
+      const v = VIEWS[name] || VIEWS.iso;
+      camT.yaw = v.yaw; camT.pitch = v.pitch;
+      document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === name));
+    }
+    function resetView() {
+      autoRotate = false; $('btn-rotate').classList.remove('on');
+      camT.panX = 0; camT.panY = 0;
+      applyView('iso'); camT.zoom = 1; clearSelection();
+    }
+
+    function setMode(id) {
+      stopTour();
+      currentMode = id; selectedId = null; hoverId = null; focusSel = false;
+      camT.panX = 0; camT.panY = 0; camT.zoom = 1;
+      rebuild();
+      renderTabs(); renderList(); renderDetail();
+      setBottomExpanded(false);
+      if (location.hash.slice(1).split('&')[0] !== id) history.replaceState(null, '', '#' + id);
+    }
+
+    document.querySelectorAll('.legend-item').forEach(el => { el.onclick = () => setMode(el.dataset.mode); });
+    document.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => applyView(b.dataset.view); });
+    $('btn-rotate').onclick = () => { autoRotate = !autoRotate; $('btn-rotate').classList.toggle('on', autoRotate); };
+    $('btn-flow').onclick = () => { flowSeq = !flowSeq; $('btn-flow').classList.toggle('on', flowSeq); };
+    $('btn-reset').onclick = resetView;
+    $('explode').oninput = e => { explode = parseFloat(e.target.value); rebuild(); computeFit(); };
+    document.querySelectorAll('#label-mode button').forEach(b => {
+      b.onclick = () => {
+        labelMode = b.dataset.lm;
+        document.querySelectorAll('#label-mode button').forEach(x => x.classList.toggle('active', x === b));
+        computeFit();
+      };
+    });
+    $('btn-tools').onclick = () => { toolbarEl.classList.toggle('collapsed'); $('btn-tools').classList.toggle('on', !toolbarEl.classList.contains('collapsed')); computeFit(); requestAnimationFrame(computeFit); };
+    $('btn-left').onclick = () => { leftEl.classList.toggle('collapsed'); $('btn-left').classList.toggle('on', !leftEl.classList.contains('collapsed')); computeFit(); requestAnimationFrame(computeFit); };
+    $('btn-right').onclick = () => { $('right').classList.toggle('collapsed'); $('btn-right').classList.toggle('on', !$('right').classList.contains('collapsed')); computeFit(); requestAnimationFrame(computeFit); };
+    $('btn-bottom').onclick = () => setBottomExpanded(!bottomExpanded);
+    $('btn-bot-toggle').onclick = () => setBottomExpanded(!bottomExpanded);
+    $('btn-zen').onclick = () => setZen(true);
+    $('zen-exit').onclick = () => setZen(false);
+    window.addEventListener('resize', () => requestAnimationFrame(computeFit));
+
+    /* =====================================================================
+     * 5. 交互：拖拽 / 平移 / 缩放 / 悬停 / 点击
+     * ===================================================================== */
+    let dragging = false, panMode = false, downX = 0, downY = 0, lx = 0, ly = 0, moved = 0, mouseX = -1, mouseY = -1;
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    canvas.addEventListener('pointerdown', e => {
+      dragging = true; panMode = (e.button === 2 || e.shiftKey);
+      moved = 0; downX = lx = e.clientX; downY = ly = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointerup', e => {
+      canvas.classList.remove('dragging');
+      if (dragging && moved < 5 && !panMode) {
+        const id = hitTest(e.clientX, e.clientY);
+        stopTour();
+        if (id) select(id === selectedId ? null : id, false); else clearSelection();
+      }
+      dragging = false; panMode = false;
+    });
+    canvas.addEventListener('pointermove', e => {
+      mouseX = e.clientX; mouseY = e.clientY;
+      if (dragging) {
+        moved = Math.max(moved, Math.hypot(e.clientX - downX, e.clientY - downY));
+        if (moved >= 5) {
+          canvas.classList.add('dragging');
+          if (panMode) {
+            camT.panX += (e.clientX - lx);
+            camT.panY += (e.clientY - ly);
+            cam.panX = camT.panX; cam.panY = camT.panY;
+          } else {
+            camT.yaw += (e.clientX - lx) * 0.0065;
+            camT.pitch = Math.max(-0.2, Math.min(1.25, camT.pitch + (e.clientY - ly) * 0.0055));
+            cam.yaw = camT.yaw; cam.pitch = camT.pitch;
+            document.querySelectorAll('[data-view]').forEach(b => b.classList.remove('on'));
+          }
+        }
+        lx = e.clientX; ly = e.clientY;
+      }
+    });
+    canvas.addEventListener('pointerleave', () => { mouseX = mouseY = -1; if (!hoverFromList) hoverId = null; });
+    canvas.addEventListener('dblclick', () => resetView());
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      camT.zoom = Math.max(0.5, Math.min(3, camT.zoom * Math.exp(-e.deltaY * 0.0011)));
+    }, { passive: false });
+
+    window.addEventListener('keydown', e => {
+      if (e.target.tagName === 'INPUT') return;
+      if (/^[0-7]$/.test(e.key)) setMode(MODES[+e.key].id);
+      else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); stopTour(); step(1); }
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); stopTour(); step(-1); }
+      else if (e.key === ' ') { e.preventDefault(); tourTimer ? stopTour() : startTour(); }
+      else if (e.key === 'd' || e.key === 'D') setBottomExpanded(!bottomExpanded);
+      else if (e.key === 'f' || e.key === 'F') setZen(!document.body.classList.contains('zen'));
+      else if (e.key === 'Escape') {
+        if (document.body.classList.contains('zen')) setZen(false);
+        else { stopTour(); clearSelection(); }
+      }
+      else if (e.key === 'r' || e.key === 'R') resetView();
+    });
+
+    function pointInPoly(x, y, poly) {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i].x, yi = poly[i].y, xj = poly[j].x, yj = poly[j].y;
+        if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+      }
+      return inside;
+    }
+    function hitTest(x, y) {
+      for (let i = labelHits.length - 1; i >= 0; i--) {
+        const r = labelHits[i];
+        if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return r.id;
+      }
+      for (let i = drawn.length - 1; i >= 0; i--) {
+        const d = drawn[i];
+        if (!d.b.title) continue;
+        if (d.polys.some(p => pointInPoly(x, y, p))) return d.b.id;
+      }
+      return null;
+    }
+
+    /* =====================================================================
+     * 6. 渲染
+     * ===================================================================== */
+    if (!CanvasRenderingContext2D.prototype.roundRect) {
+      CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+        r = Math.min(r, w / 2, h / 2);
+        this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r);
+        this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath();
+      };
+    }
+    const rgbCache = {};
+    function rgb(hex) {
+      if (!rgbCache[hex]) { const n = parseInt(hex.slice(1), 16); rgbCache[hex] = [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+      return rgbCache[hex];
+    }
+    function rgba(hex, a, k = 1) { const c = rgb(hex); return `rgba(${Math.min(255, c[0] * k | 0)},${Math.min(255, c[1] * k | 0)},${Math.min(255, c[2] * k | 0)},${a})`; }
+
+    const FACES = [
+      { v: [0, 1, 2, 3], n: [0, 0, -1], k: 1.0 },
+      { v: [5, 4, 7, 6], n: [0, 0, 1], k: 0.7 },
+      { v: [4, 0, 3, 7], n: [-1, 0, 0], k: 0.8 },
+      { v: [1, 5, 6, 2], n: [1, 0, 0], k: 0.84 },
+      { v: [3, 2, 6, 7], n: [0, 1, 0], k: 1.22 },
+      { v: [4, 5, 1, 0], n: [0, -1, 0], k: 0.6 }
+    ];
+    function overlap(a, b) { return a.x < b.x + b.w + 2 && a.x + a.w + 2 > b.x && a.y < b.y + b.h + 2 && a.y + a.h + 2 > b.y; }
+
+    function draw(now) {
+      const dt = Math.min(50, now - lastT); lastT = now;
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(innerWidth * dpr) || canvas.height !== Math.round(innerHeight * dpr)) {
+        canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
+        computeFit();
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const W = innerWidth, H = innerHeight;
+      ctx.clearRect(0, 0, W, H);
+
+      if (autoRotate && !dragging) camT.yaw += dt * 0.00018;
+      let tgt = scene.bounds.c;
+      const sb = selectedId && itemById[selectedId];
+      if (focusSel && sb) tgt = [tgt[0] * 0.4 + sb.x * 0.6, tgt[1] * 0.4 + sb.y * 0.6, sb.z];
+      const k = 1 - Math.pow(0.86, dt / 16.7);
+      cam.yaw += (camT.yaw - cam.yaw) * k; cam.pitch += (camT.pitch - cam.pitch) * k; cam.zoom += (camT.zoom - cam.zoom) * k;
+      cam.panX += (camT.panX - cam.panX) * k; cam.panY += (camT.panY - cam.panY) * k;
+      cam.tx += (tgt[0] - cam.tx) * k; cam.ty += (tgt[1] - cam.ty) * k; cam.tz += (tgt[2] - cam.tz) * k;
+
+      const { boxes, links, tags, bounds } = scene;
+
+      // 地面网格
+      ctx.lineWidth = 1;
+      const gy = bounds.mn[1] - 2, x0 = bounds.mn[0] - 50, x1 = bounds.mx[0] + 50, z0 = bounds.mn[2] - 60, z1 = bounds.mx[2] + 60;
+      ctx.strokeStyle = 'rgba(148,163,184,0.10)';
+      for (let gx = Math.ceil(x0 / 40) * 40; gx <= x1; gx += 40) { const a = project(gx, gy, z0), b = project(gx, gy, z1); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+      for (let gz = Math.ceil(z0 / 40) * 40; gz <= z1; gz += 40) { const a = project(x0, gy, gz), b = project(x1, gy, gz); ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+
+      if (!dragging && mouseX >= 0 && !hoverFromList) hoverId = hitTest(mouseX, mouseY);
+      canvas.classList.toggle('pointing', !!hoverId && !dragging);
+
+      // 盒子：画家算法 + 背面剔除
+      const dimOthers = !!selectedId;
+      const list = boxes.map(b => {
+        const r = rot(b.x - cam.tx, b.y - cam.ty, b.z - cam.tz, cam.yaw, cam.pitch);
+        return { b, depth: r[2] };
+      }).sort((a, b) => b.depth - a.depth);
+
+      drawn = [];
+      list.forEach(({ b }) => {
+        const hw = b.w / 2, hh = b.h / 2, hd = b.d / 2;
+        const corners = [[-hw, -hh, -hd], [hw, -hh, -hd], [hw, hh, -hd], [-hw, hh, -hd], [-hw, -hh, hd], [hw, -hh, hd], [hw, hh, hd], [-hw, hh, hd]];
+        const P = corners.map(([dx, dy, dz]) => project(b.x + dx, b.y + dy, b.z + dz));
+        const isSel = b.id === selectedId, isHov = b.id === hoverId;
+        const dim = dimOthers && !isSel ? (isHov ? 0.7 : 0.3) : 1;
+        const polys = [];
+        FACES.forEach(f => {
+          const n = rot(f.n[0], f.n[1], f.n[2], cam.yaw, cam.pitch);
+          const fc = rot(b.x + f.n[0] * hw - cam.tx, b.y + f.n[1] * hh - cam.ty, b.z + f.n[2] * hd - cam.tz, cam.yaw, cam.pitch);
+          if (n[0] * (-fc[0]) + n[1] * (-fc[1]) + n[2] * (-D - fc[2]) <= 0) return;
+          const fp = f.v.map(i => P[i]);
+          polys.push(fp);
+          ctx.beginPath(); ctx.moveTo(fp[0].x, fp[0].y);
+          for (let i = 1; i < 4; i++) ctx.lineTo(fp[i].x, fp[i].y);
+          ctx.closePath();
+          if (b.ghost) {
+            ctx.fillStyle = `rgba(148,163,184,${0.06 * dim})`; ctx.fill();
+            ctx.setLineDash([5, 4]); ctx.strokeStyle = `rgba(203,213,225,${(isSel || isHov ? 0.95 : 0.5) * dim})`; ctx.lineWidth = isSel ? 2 : 1.2; ctx.stroke(); ctx.setLineDash([]);
+          } else {
+            ctx.fillStyle = rgba(b.c, b.alpha * dim, f.k * (isHov && !isSel ? 1.15 : 1)); ctx.fill();
+            ctx.strokeStyle = isSel ? '#facc15' : isHov ? 'rgba(255,255,255,0.95)' : `rgba(255,255,255,${0.26 * dim + 0.04})`;
+            ctx.lineWidth = isSel ? 2.4 : isHov ? 1.8 : 1;
+            ctx.stroke();
+          }
+        });
+        if (isSel) {
+          ctx.save(); ctx.shadowColor = 'rgba(250,204,21,0.9)'; ctx.shadowBlur = 18; ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2;
+          polys.forEach(fp => { ctx.beginPath(); ctx.moveTo(fp[0].x, fp[0].y); for (let i = 1; i < 4; i++) ctx.lineTo(fp[i].x, fp[i].y); ctx.closePath(); ctx.stroke(); });
+          ctx.restore();
+        }
+        drawn.push({ b, polys, P });
+      });
+
+      // 连线：支持顺序流动（① → ② → ③ → ④ → ⑤）
+      const occupied = [];
+      const linkLabels = [];
+      const maxOrder = Math.max(0, ...links.map(l => l.order || 1));
+      const isSeq = flowSeq && maxOrder > 1;
+      const stepDur = 90;
+      const seqPhase = isSeq ? (tick / stepDur) % maxOrder : 0;
+      const activeOrder = Math.floor(seqPhase) + 1;
+      const localT = seqPhase - Math.floor(seqPhase);
+
+      links.forEach((lk, li) => {
+        const pp = lk.pts.map(p => project(p[0], p[1], p[2]));
+        const segs = []; let total = 0;
+        for (let i = 0; i < pp.length - 1; i++) { const l = Math.hypot(pp[i + 1].x - pp[i].x, pp[i + 1].y - pp[i].y); segs.push(l); total += l; }
+        const isActive = !isSeq || ((lk.order || 1) === activeOrder);
+        const a = (dimOthers ? 0.45 : 1) * (isActive ? 1 : 0.36);
+        ctx.globalAlpha = a;
+        ctx.beginPath(); ctx.moveTo(pp[0].x, pp[0].y); for (let i = 1; i < pp.length; i++) ctx.lineTo(pp[i].x, pp[i].y);
+        ctx.strokeStyle = lk.c; ctx.lineWidth = isActive && isSeq ? 3.2 : (isActive ? 2.4 : 1.7);
+        ctx.setLineDash([7, 5]); ctx.lineDashOffset = isActive ? -tick * 0.65 : 0; ctx.stroke(); ctx.setLineDash([]);
+        const e1 = pp[pp.length - 1], e0 = pp[pp.length - 2], ang = Math.atan2(e1.y - e0.y, e1.x - e0.x), ah = isActive ? 9.5 : 7.5;
+        ctx.beginPath(); ctx.moveTo(e1.x, e1.y);
+        ctx.lineTo(e1.x - ah * Math.cos(ang - 0.42), e1.y - ah * Math.sin(ang - 0.42));
+        ctx.lineTo(e1.x - ah * Math.cos(ang + 0.42), e1.y - ah * Math.sin(ang + 0.42));
+        ctx.closePath(); ctx.fillStyle = lk.c; ctx.fill();
+        const at = d => { let acc = 0; for (let i = 0; i < segs.length; i++) { if (acc + segs[i] >= d) { const t = segs[i] ? (d - acc) / segs[i] : 0; return { x: pp[i].x + (pp[i + 1].x - pp[i].x) * t, y: pp[i].y + (pp[i + 1].y - pp[i].y) * t }; } acc += segs[i]; } return pp[pp.length - 1]; };
+        if (isActive) {
+          if (isSeq) {
+            const pt = at(localT * total);
+            ctx.beginPath(); ctx.arc(pt.x, pt.y, 4.2, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+            ctx.beginPath(); ctx.arc(pt.x, pt.y, 8.8, 0, Math.PI * 2); ctx.fillStyle = rgba(lk.c, 0.42); ctx.fill();
+          } else {
+            for (let q = 0; q < (total > 160 ? 2 : 1); q++) {
+              const pt = at((((tick * 1.4 + li * 37) / Math.max(total, 1) + q * 0.5) % 1) * total);
+              ctx.beginPath(); ctx.arc(pt.x, pt.y, 3.4, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill();
+              ctx.beginPath(); ctx.arc(pt.x, pt.y, 6.2, 0, Math.PI * 2); ctx.fillStyle = rgba(lk.c, 0.35); ctx.fill();
+            }
+          }
+        }
+        ctx.globalAlpha = 1;
+        if (lk.text) {
+          let bi = 0; segs.forEach((s, i) => { if (s > segs[bi]) bi = i; });
+          linkLabels.push({
+            x: (pp[bi].x + pp[bi + 1].x) / 2, y: (pp[bi].y + pp[bi + 1].y) / 2,
+            text: lk.text, c: lk.c, active: isActive && isSeq,
+            a: (dimOthers ? 0.5 : 1) * (isActive ? 1 : 0.72)
+          });
+        }
+      });
+
+      const fs = Math.max(11.5, Math.min(15.5, 12.2 * Math.sqrt(fit * cam.zoom / 1.3)));
+      const fsR = fs - 1.6;
+      const FONT = '"Microsoft YaHei", "PingFang SC", system-ui, sans-serif';
+
+      // 标注牌
+      tags.forEach(tg => {
+        const p = project(tg.x, tg.y, tg.z || 0);
+        ctx.font = `700 ${fs + 0.5}px ${FONT}`; const w1 = ctx.measureText(tg.text).width;
+        ctx.font = `500 ${fsR}px ${FONT}`; const w2 = tg.sub ? ctx.measureText(tg.sub).width : 0;
+        const bw = Math.max(w1, w2) + 22, bh = tg.sub ? fs + fsR + 16 : fs + 12;
+        const r = { x: p.x - bw / 2, y: p.y - bh / 2, w: bw, h: bh };
+        ctx.globalAlpha = dimOthers ? 0.55 : 1;
+        if (tg.anchor) {
+          const q = project(tg.anchor[0], tg.anchor[1], tg.anchor[2]);
+          ctx.strokeStyle = tg.c; ctx.lineWidth = 1.4; ctx.setLineDash([3, 3]);
+          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke(); ctx.setLineDash([]);
+          ctx.beginPath(); ctx.arc(q.x, q.y, 3.5, 0, Math.PI * 2); ctx.fillStyle = tg.c; ctx.fill();
+        }
+        ctx.fillStyle = 'rgba(15,23,42,0.94)'; ctx.strokeStyle = tg.c; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 8); ctx.fill(); ctx.stroke();
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#f8fafc'; ctx.font = `700 ${fs + 0.5}px ${FONT}`;
+        ctx.fillText(tg.text, p.x, tg.sub ? p.y - fsR / 2 - 2 : p.y);
+        if (tg.sub) { ctx.fillStyle = tg.c; ctx.font = `600 ${fsR}px ${FONT}`; ctx.fillText(tg.sub, p.x, p.y + fs / 2 + 2); }
+        ctx.globalAlpha = 1;
+        occupied.push(r);
+      });
+
+      // 连线文字（支持避让标签牌与互相避让）
+      ctx.font = `600 ${fsR}px ${FONT}`;
+      linkLabels.forEach(ll => {
+        const w = ctx.measureText(ll.text).width + 14, h = fsR + 9;
+        let r = null;
+        const nudges = [[0, 0], [0, -h - 3], [0, h + 3], [w * 0.45, 0], [-w * 0.45, 0], [0, -2 * h - 6], [0, 2 * h + 6]];
+        for (const [dx, dy] of nudges) {
+          const c = { x: ll.x - w / 2 + dx, y: ll.y - h / 2 + dy, w, h };
+          if (!occupied.some(o => overlap(o, c))) { r = c; break; }
+        }
+        if (!r) r = { x: ll.x - w / 2, y: ll.y - h / 2, w, h };
+        occupied.push(r);
+        ctx.globalAlpha = ll.a;
+        ctx.fillStyle = ll.active ? 'rgba(2,6,23,0.96)' : 'rgba(2,6,23,0.88)';
+        ctx.strokeStyle = ll.active ? '#fff' : ll.c;
+        ctx.lineWidth = ll.active ? 1.8 : 1.1;
+        ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, h / 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = ll.c; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(ll.text, r.x + r.w / 2, r.y + r.h / 2 + 0.5);
+        ctx.globalAlpha = 1;
+      });
+
+      // 部件外置标注引擎：充分利用 3D 周围空间，不挡模型也不挡连线
+      let sceneMinX = 1e9, sceneMaxX = -1e9, odMaxX = -1e9;
+      drawn.forEach(d => {
+        d.P.forEach(p => {
+          sceneMinX = Math.min(sceneMinX, p.x);
+          sceneMaxX = Math.max(sceneMaxX, p.x);
+          if (d.b.id.startsWith('od-')) odMaxX = Math.max(odMaxX, p.x);
+        });
+      });
+      if (!isFinite(sceneMinX)) { sceneMinX = stage.cx - 100; sceneMaxX = stage.cx + 100; }
+
+      const badgeD = fs + 5;
+      const cardMetrics = (b, modeStr) => {
+        ctx.font = `700 ${fs}px ${FONT}`; const wn = ctx.measureText(b.label).width;
+        ctx.font = `500 ${fsR}px ${FONT}`; const wr = b.role ? ctx.measureText(b.role).width : 0;
+        if (modeStr === 'full' && b.role) return { v: 'full', w: Math.max(wn + badgeD + 6, wr) + 20, h: fs + fsR + 15 };
+        if (modeStr === 'chip') return { v: 'name', w: wn + badgeD + 16, h: fs + 8 };
+        if (modeStr === 'name') return { v: 'name', w: wn + badgeD + 20, h: fs + 11 };
+        return { v: 'badge', w: badgeD + 2, h: badgeD + 2 };
+      };
+
+      const relaxVertical = (arr, minY, maxY, gap = 4) => {
+        if (!arr.length) return;
+        arr.sort((a, b) => a.ay - b.ay);
+        let sumH = arr.reduce((s, x) => s + x.m.h, 0) + gap * (arr.length - 1);
+        if (sumH > maxY - minY && labelMode === 'full') {
+          arr.forEach(x => { if (!x.force) x.m = cardMetrics(x.b, 'name'); });
+          sumH = arr.reduce((s, x) => s + x.m.h, 0) + gap * (arr.length - 1);
+        }
+        arr.forEach((x, i) => {
+          let y = Math.max(minY, x.ay - x.m.h / 2);
+          if (i > 0) y = Math.max(y, arr[i - 1].y + arr[i - 1].m.h + gap);
+          x.y = y;
+        });
+        const last = arr[arr.length - 1];
+        if (last.y + last.m.h > maxY) {
+          last.y = Math.max(minY, maxY - last.m.h);
+          for (let i = arr.length - 2; i >= 0; i--) {
+            arr[i].y = Math.min(arr[i].y, arr[i + 1].y - arr[i].m.h - gap);
+          }
+          if (arr[0].y < minY) {
+            arr[0].y = minY;
+            for (let i = 1; i < arr.length; i++) arr[i].y = Math.max(arr[i].y, arr[i - 1].y + arr[i - 1].m.h + gap);
+          }
+        }
+      };
+
+      const relaxHorizontal = (arr, minX, maxX, gap = 6) => {
+        if (!arr.length) return;
+        arr.sort((a, b) => a.ax - b.ax);
+        arr.forEach((x, i) => {
+          let px = Math.max(minX, x.ax - x.m.w / 2);
+          if (i > 0) px = Math.max(px, arr[i - 1].x + arr[i - 1].m.w + gap);
+          x.x = px;
+        });
+        const last = arr[arr.length - 1];
+        if (last.x + last.m.w > maxX) {
+          last.x = Math.max(minX, maxX - last.m.w);
+          for (let i = arr.length - 2; i >= 0; i--) arr[i].x = Math.min(arr[i].x, arr[i + 1].x - arr[i].m.w - gap);
+        }
+      };
+
+      const leftCol = [], rightCol = [], midLeftCol = [], topChips = [], botChips = [], insideList = [];
+      drawn.filter(d => d.b.title).forEach(d => {
+        const b = d.b, force = b.id === selectedId || b.id === hoverId;
+        const xs = d.P.map(p => p.x), ys = d.P.map(p => p.y);
+        const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+        const midY = (minY + maxY) / 2, midX = (minX + maxX) / 2;
+        const c = project(b.x, b.y, b.z - b.d / 2);
+        const co = b.callout || 'inside';
+
+        if (labelMode === 'off' && !force) {
+          insideList.push({ b, ax: c.x, ay: c.y, pri: 1, force: false, d });
+          return;
+        }
+        if (co === 'left') {
+          leftCol.push({ b, ax: minX + 2, ay: midY, m: cardMetrics(b, labelMode === 'full' || force ? 'full' : 'name'), force, side: 'L' });
+        } else if (co === 'right') {
+          rightCol.push({ b, ax: maxX - 2, ay: midY, m: cardMetrics(b, labelMode === 'full' || force ? 'full' : 'name'), force, side: 'R' });
+        } else if (co === 'mid-left') {
+          midLeftCol.push({ b, ax: maxX - 2, ay: midY, m: cardMetrics(b, labelMode === 'full' || force ? 'full' : 'name'), force, side: 'ML' });
+        } else if (co === 'top-chip') {
+          topChips.push({ b, ax: midX, ay: minY + 2, minY, m: cardMetrics(b, 'chip'), force, side: 'T' });
+        } else if (co === 'bot-chip') {
+          botChips.push({ b, ax: midX, ay: maxY - 2, maxY, m: cardMetrics(b, 'chip'), force, side: 'B' });
+        } else {
+          const sx = maxX - minX, sy = maxY - minY;
+          let pri = (b.pri || 1) * sx * Math.max(sy, 14);
+          if (b.id === selectedId) pri = 1e12; else if (b.id === hoverId) pri = 1e11;
+          insideList.push({ b, ax: c.x, ay: c.y, pri, force, d });
+        }
+      });
+
+      const minColY = stage.y + 4, maxColY = stage.y + stage.h - 4;
+      relaxVertical(leftCol, minColY, maxColY, 4);
+      relaxVertical(rightCol, minColY, maxColY, 4);
+      relaxVertical(midLeftCol, minColY, maxColY, 4);
+
+      const placed = [];
+      labelHits = [];
+
+      const colRightEdge = Math.max(stage.x + 150, sceneMinX - 20);
+      leftCol.forEach(it => {
+        const x = Math.max(stage.x + 6, colRightEdge - it.m.w);
+        const r = { x, y: it.y, w: it.m.w, h: it.m.h };
+        occupied.push(r);
+        placed.push({ b: it.b, res: { ...it.m, r, leader: 'L' }, ax: it.ax, ay: it.ay, force: it.force });
+      });
+
+      const colLeftEdge = Math.min(stage.x + stage.w - 150, sceneMaxX + 20);
+      rightCol.forEach(it => {
+        const x = Math.min(stage.x + stage.w - it.m.w - 6, colLeftEdge);
+        const r = { x, y: it.y, w: it.m.w, h: it.m.h };
+        occupied.push(r);
+        placed.push({ b: it.b, res: { ...it.m, r, leader: 'R' }, ax: it.ax, ay: it.ay, force: it.force });
+      });
+
+      const midColLeft = (odMaxX > -1e8 ? odMaxX : stage.cx - 80) + 18;
+      midLeftCol.forEach(it => {
+        const r = { x: midColLeft, y: it.y, w: it.m.w, h: it.m.h };
+        occupied.push(r);
+        placed.push({ b: it.b, res: { ...it.m, r, leader: 'R' }, ax: it.ax, ay: it.ay, force: it.force });
+      });
+
+      if (topChips.length) {
+        const topY = Math.max(stage.y + 4, Math.min(...topChips.map(x => x.minY)) - topChips[0].m.h - 8);
+        relaxHorizontal(topChips, stage.x + 8, stage.x + stage.w - 8, 6);
+        topChips.forEach(it => {
+          const r = { x: it.x, y: topY, w: it.m.w, h: it.m.h };
+          occupied.push(r);
+          placed.push({ b: it.b, res: { ...it.m, r, leader: 'T' }, ax: it.ax, ay: it.ay, force: it.force });
+        });
+      }
+      if (botChips.length) {
+        const botY = Math.min(stage.y + stage.h - botChips[0].m.h - 4, Math.max(...botChips.map(x => x.maxY)) + 8);
+        relaxHorizontal(botChips, stage.x + 8, stage.x + stage.w - 8, 6);
+        botChips.forEach(it => {
+          const r = { x: it.x, y: botY, w: it.m.w, h: it.m.h };
+          occupied.push(r);
+          placed.push({ b: it.b, res: { ...it.m, r, leader: 'B' }, ax: it.ax, ay: it.ay, force: it.force });
+        });
+      }
+
+      insideList.sort((a, b) => b.pri - a.pri);
+      insideList.forEach(cd => {
+        const b = cd.b, force = cd.force;
+        const variants = [];
+        if ((labelMode === 'full' || force) && b.role) variants.push(cardMetrics(b, 'full'));
+        if (labelMode !== 'off' || force) variants.push(cardMetrics(b, 'name'));
+        variants.push(cardMetrics(b, 'badge'));
+        let res = null;
+        for (const vr of variants) {
+          const baseOffs = vr.v === 'badge'
+            ? [[0, 0], [18, 0], [-18, 0], [0, -18], [0, 18], [26, -14], [-26, -14], [26, 14], [-26, 14], [0, -30], [0, 30], [-34, 0], [34, 0], [0, -44], [0, 44]]
+            : force ? [[0, 0], [0, -vr.h * 0.7], [0, vr.h * 0.7]]
+            : [[0, 0], [0, -(vr.h * 0.6 + 3)], [0, vr.h * 0.6 + 3], [0, -(vr.h + 6)], [0, vr.h + 6], [vr.w * 0.5, 0], [-vr.w * 0.5, 0]];
+          const bias = vr.v !== 'badge' && !force
+            ? (b.labelBias === 'left'
+              ? [[-vr.w * 0.55 - 6, 0], [-vr.w * 0.55 - 6, -(vr.h * 0.6 + 3)]]
+              : b.labelBias === 'right'
+                ? [[vr.w * 0.55 + 6, 0], [vr.w * 0.55 + 6, -(vr.h * 0.6 + 3)]]
+                : [])
+            : [];
+          const offs = bias.concat(baseOffs);
+          for (const [ox, oy] of offs) {
+            const r = { x: cd.ax + ox - vr.w / 2, y: cd.ay + oy - vr.h / 2, w: vr.w, h: vr.h };
+            if (force || !occupied.some(o => overlap(o, r))) { res = { ...vr, r, ox, oy }; break; }
+          }
+          if (res) break;
+        }
+        if (!res) {
+          const vr = variants[variants.length - 1];
+          res = { ...vr, r: { x: cd.ax - vr.w / 2, y: cd.ay - vr.h / 2, w: vr.w, h: vr.h }, ox: 0, oy: 0 };
+        }
+        occupied.push(res.r);
+        placed.push({ b, res, ax: cd.ax, ay: cd.ay, force });
+      });
+
+      // 先画折线引线，再画标注卡（悬停/选中置于最上层）
+      placed.sort((a, b) => (a.force ? 1 : 0) - (b.force ? 1 : 0));
+      placed.forEach(({ b, res, ax, ay, force }) => {
+        const { r } = res;
+        const col = b.ghost ? '#94a3b8' : b.c;
+        const fade = dimOthers && !force ? 0.45 : 1;
+        ctx.globalAlpha = fade;
+        if (res.leader) {
+          ctx.strokeStyle = b.id === selectedId ? '#facc15' : force ? '#fff' : rgba(col, 0.55);
+          ctx.lineWidth = force ? 1.8 : 1.15;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          if (res.leader === 'L') {
+            const ex = r.x + r.w;
+            ctx.lineTo(Math.max(ex + 10, (ax + ex) / 2), ay);
+            ctx.lineTo(ex, r.y + r.h / 2);
+          } else if (res.leader === 'R') {
+            ctx.lineTo(Math.min(r.x - 10, (ax + r.x) / 2), ay);
+            ctx.lineTo(r.x, r.y + r.h / 2);
+          } else if (res.leader === 'T') {
+            ctx.lineTo(r.x + r.w / 2, r.y + r.h);
+          } else {
+            ctx.lineTo(r.x + r.w / 2, r.y);
+          }
+          ctx.stroke();
+          ctx.beginPath(); ctx.arc(ax, ay, 2.8, 0, Math.PI * 2); ctx.fillStyle = force ? '#facc15' : col; ctx.fill();
+        } else if (res.oy || res.ox) {
+          ctx.strokeStyle = 'rgba(226,232,240,0.55)'; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(Math.max(r.x, Math.min(r.x + r.w, ax)), Math.max(r.y, Math.min(r.y + r.h, ay))); ctx.stroke();
+          ctx.beginPath(); ctx.arc(ax, ay, 2.5, 0, Math.PI * 2); ctx.fillStyle = '#e2e8f0'; ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      });
+
+      placed.forEach(({ b, res, force }) => {
+        const { r, v } = res;
+        const fade = dimOthers && !force ? 0.45 : 1;
+        const col = b.ghost ? '#94a3b8' : b.c;
+        ctx.globalAlpha = fade;
+        if (v === 'badge') {
+          const cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+          ctx.beginPath(); ctx.arc(cx, cy, badgeD / 2, 0, Math.PI * 2);
+          ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = 'rgba(2,6,23,0.85)'; ctx.lineWidth = 1.5; ctx.stroke();
+          ctx.fillStyle = '#0b1120'; ctx.font = `800 ${fs - 2}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(b.num, cx, cy + 0.5);
+        } else {
+          ctx.fillStyle = force ? 'rgba(2,6,23,0.96)' : 'rgba(9,13,24,0.88)';
+          ctx.strokeStyle = b.id === selectedId ? '#facc15' : force ? '#fff' : rgba(col, 0.78);
+          ctx.lineWidth = force ? 1.8 : 1.1;
+          ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 7); ctx.fill(); ctx.stroke();
+          const bx = r.x + 8 + badgeD / 2, by = v === 'full' ? r.y + 7 + fs / 2 : r.y + r.h / 2;
+          ctx.beginPath(); ctx.arc(bx, by, badgeD / 2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+          ctx.fillStyle = '#0b1120'; ctx.font = `800 ${fs - 2.5}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(b.num, bx, by + 0.5);
+          ctx.textAlign = 'left';
+          ctx.fillStyle = b.ghost ? '#cbd5e1' : '#f8fafc'; ctx.font = `${b.ghost ? 'italic ' : ''}700 ${fs}px ${FONT}`;
+          ctx.fillText(b.label, r.x + badgeD + 14, by + 0.5);
+          if (v === 'full') {
+            ctx.fillStyle = b.ghost ? '#94a3b8' : '#a5d8f3'; ctx.font = `500 ${fsR}px ${FONT}`;
+            ctx.fillText(b.role, r.x + 10, r.y + r.h - 7 - fsR / 2);
+          }
+        }
+        ctx.globalAlpha = 1;
+        labelHits.push({ id: b.id, x: r.x, y: r.y, w: r.w, h: r.h });
+      });
+
+      // 悬停提示
+      const hb = hoverId && itemById[hoverId];
+      if (hb && !hoverFromList && mouseX >= 0 && !dragging) {
+        const st = ST[hb.state] || ST.arch;
+        tipEl.innerHTML = `<div class="t1">#${hb.num} ${escH(hb.title)}</div><div class="t2">作用：${escH(hb.role || '')}</div><div class="t3">${st.t}　·　单击查看内部步骤与公式</div>`;
+        tipEl.style.display = 'block';
+        const tw = tipEl.offsetWidth, th = tipEl.offsetHeight;
+        let tx = mouseX + 16, ty = mouseY + 18;
+        if (tx + tw > W - 8) tx = mouseX - tw - 16;
+        if (ty + th > H - 8) ty = mouseY - th - 14;
+        tipEl.style.left = tx + 'px'; tipEl.style.top = ty + 'px';
+      } else tipEl.style.display = 'none';
+
+      if (hoverId !== draw._lastHover) { draw._lastHover = hoverId; syncList(); }
+
+      tick += dt / 16.7;
+      requestAnimationFrame(draw);
+    }
+
+    /* =====================================================================
+     * 7. 启动
+     * ===================================================================== */
+    if (innerWidth < 1100) { $('right').classList.add('collapsed'); $('btn-right').classList.remove('on'); }
+    const hashMode = location.hash.slice(1).split('&')[0];
+    const selMatch = location.hash.match(/sel=([\w-]+)/);
+    const viewMatch = location.hash.match(/view=(iso|front|side|top)/);
+    const expMatch = location.hash.match(/explode=([0-9.]+)/);
+    const zenMatch = location.hash.match(/zen=1/);
+    if (expMatch) { explode = Math.max(0.9, Math.min(2, parseFloat(expMatch[1]))); $('explode').value = explode; }
+    applyView(viewMatch ? viewMatch[1] : 'iso');
+    setMode(MODES.some(m => m.id === hashMode) ? hashMode : 'all');
+    if (selMatch) select(selMatch[1], false);
+    if (zenMatch) setZen(true);
+    Object.assign(cam, { yaw: camT.yaw, pitch: camT.pitch, zoom: camT.zoom, panX: 0, panY: 0, tx: scene.bounds.c[0], ty: scene.bounds.c[1], tz: scene.bounds.c[2] });
+    requestAnimationFrame(t => { lastT = t; computeFit(); draw(t); });
+  </script>
+</body>
+</html>
